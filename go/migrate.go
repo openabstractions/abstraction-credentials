@@ -2,6 +2,7 @@ package credentials
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -74,33 +75,25 @@ func windowsMigrationLock(dir string) string {
 // still serves.
 var heldLocks sync.Map
 
-// lockMigration takes the state's migration lock, waiting up to
-// migrationLockWait. It returns false when the lock is held elsewhere. The
-// returned release closes the lock file once; later calls do nothing.
+// lockMigration takes the state's migration lock through the CAS process
+// lock, waiting up to migrationLockWait. It returns false when the lock is
+// held elsewhere. The returned release closes the lock file once; later calls
+// do nothing.
 func lockMigration(dir string) (func(), bool) {
-	path := windowsMigrationLock(dir)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, false
-	}
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	ctx, cancel := context.WithTimeout(context.Background(), migrationLockWait)
+	defer cancel()
+	// cas.LockContext locks <path>.lock: the lock file every start has used.
+	unlock, err := cas.LockContext(ctx, strings.TrimSuffix(windowsMigrationLock(dir), ".lock"), false)
 	if err != nil {
 		return nil, false
 	}
-	deadline := time.Now().Add(migrationLockWait)
-	for !tryLockFile(f) {
-		if time.Now().After(deadline) {
-			f.Close()
-			return nil, false
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	heldLocks.Store(f, struct{}{})
+	held := new(byte)
+	heldLocks.Store(held, unlock)
 	var once sync.Once
 	return func() {
 		once.Do(func() {
-			heldLocks.Delete(f)
-			//unchecked: closing drops the lock; a close failure leaves nothing to undo
-			f.Close()
+			heldLocks.Delete(held)
+			unlock()
 		})
 	}, true
 }
