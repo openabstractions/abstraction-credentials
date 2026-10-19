@@ -3487,13 +3487,15 @@ class Refusal(ValueError):
 
 
 class _Reader:
-    __slots__ = ("buf", "pos", "depth", "limit")
+    __slots__ = ("buf", "pos", "depth", "proven", "proven_end", "limit")
 
     def __init__(self, buf):
         self.buf = buf
         self.pos = 0
         self.depth = 0
         self.limit = _DEPTH_LIMIT
+        self.proven = 0
+        self.proven_end = 0
 
     def refuse(self, word):
         return Refusal(word, self.pos)
@@ -10591,7 +10593,6 @@ def _encode_subject_at(v, depth):
     _check_subject(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_subject(out, v, depth)
-    _decode_subject_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -10626,7 +10627,6 @@ def _encode_scope_at(v, depth):
     _check_scope(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_scope(out, v, depth)
-    _decode_scope_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -10661,7 +10661,6 @@ def _encode_metadata_at(v, depth):
     _check_metadata(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_metadata(out, v, depth)
-    _decode_metadata_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -10696,7 +10695,6 @@ def _encode_registration_at(v, depth):
     _check_registration(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_registration(out, v, depth)
-    _decode_registration_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -10731,7 +10729,6 @@ def _encode_rotation_at(v, depth):
     _check_rotation(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_rotation(out, v, depth)
-    _decode_rotation_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -10766,7 +10763,6 @@ def _encode_store_result_at(v, depth):
     _check_store_result(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_store_result(out, v, depth)
-    _decode_store_result_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -10801,7 +10797,6 @@ def _encode_rotate_result_at(v, depth):
     _check_rotate_result(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_rotate_result(out, v, depth)
-    _decode_rotate_result_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -10836,7 +10831,6 @@ def _encode_revoke_result_at(v, depth):
     _check_revoke_result(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_revoke_result(out, v, depth)
-    _decode_revoke_result_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -10871,7 +10865,6 @@ def _encode_limits_at(v, depth):
     _check_limits(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_limits(out, v, depth)
-    _decode_limits_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -10906,7 +10899,6 @@ def _encode_metadata_page_at(v, depth):
     _check_metadata_page(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_metadata_page(out, v, depth)
-    _decode_metadata_page_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -10941,7 +10933,6 @@ def _encode_audit_entry_at(v, depth):
     _check_audit_entry(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_audit_entry(out, v, depth)
-    _decode_audit_entry_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -10976,7 +10967,6 @@ def _encode_audit_page_at(v, depth):
     _check_audit_page(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_audit_page(out, v, depth)
-    _decode_audit_page_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -11011,7 +11001,6 @@ def _encode_use_at(v, depth):
     _check_use(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_use(out, v, depth)
-    _decode_use_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -11046,7 +11035,6 @@ def _encode_credential_resource_at(v, depth):
     _check_credential_resource(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_credential_resource(out, v, depth)
-    _decode_credential_resource_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -11081,7 +11069,6 @@ def _encode_check_result_at(v, depth):
     _check_check_result(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_check_result(out, v, depth)
-    _decode_check_result_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -11116,7 +11103,6 @@ def _encode_apply_result_at(v, depth):
     _check_apply_result(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_apply_result(out, v, depth)
-    _decode_apply_result_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -11151,7 +11137,6 @@ def _encode_secret_value_at(v, depth):
     _check_secret_value(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_secret_value(out, v, depth)
-    _decode_secret_value_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -11186,7 +11171,6 @@ def _encode_secret_read_result_at(v, depth):
     _check_secret_read_result(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_secret_read_result(out, v, depth)
-    _decode_secret_read_result_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -11221,7 +11205,6 @@ def _encode_metadata_read_result_at(v, depth):
     _check_metadata_read_result(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_metadata_read_result(out, v, depth)
-    _decode_metadata_read_result_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -11256,7 +11239,6 @@ def _encode_metadata_v2_at(v, depth):
     _check_metadata_v2(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_metadata_v2(out, v, depth)
-    _decode_metadata_v2_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -11291,7 +11273,6 @@ def _encode_store_result_v2_at(v, depth):
     _check_store_result_v2(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_store_result_v2(out, v, depth)
-    _decode_store_result_v2_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -11326,7 +11307,6 @@ def _encode_rotate_result_v2_at(v, depth):
     _check_rotate_result_v2(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_rotate_result_v2(out, v, depth)
-    _decode_rotate_result_v2_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -11361,7 +11341,6 @@ def _encode_revoke_result_v2_at(v, depth):
     _check_revoke_result_v2(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_revoke_result_v2(out, v, depth)
-    _decode_revoke_result_v2_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -11396,7 +11375,6 @@ def _encode_metadata_page_v2_at(v, depth):
     _check_metadata_page_v2(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_metadata_page_v2(out, v, depth)
-    _decode_metadata_page_v2_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -11431,7 +11409,6 @@ def _encode_audit_entry_v2_at(v, depth):
     _check_audit_entry_v2(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_audit_entry_v2(out, v, depth)
-    _decode_audit_entry_v2_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -11466,7 +11443,6 @@ def _encode_audit_page_v2_at(v, depth):
     _check_audit_page_v2(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_audit_page_v2(out, v, depth)
-    _decode_audit_page_v2_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -11501,7 +11477,6 @@ def _encode_metadata_read_result_v2_at(v, depth):
     _check_metadata_read_result_v2(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_metadata_read_result_v2(out, v, depth)
-    _decode_metadata_read_result_v2_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -11536,7 +11511,6 @@ def _encode_use_v2_at(v, depth):
     _check_use_v2(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_use_v2(out, v, depth)
-    _decode_use_v2_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -11571,7 +11545,6 @@ def _encode_check_result_v2_at(v, depth):
     _check_check_result_v2(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_check_result_v2(out, v, depth)
-    _decode_check_result_v2_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -11606,7 +11579,6 @@ def _encode_apply_result_v2_at(v, depth):
     _check_apply_result_v2(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_apply_result_v2(out, v, depth)
-    _decode_apply_result_v2_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -11641,7 +11613,6 @@ def _encode_secret_read_result_v2_at(v, depth):
     _check_secret_read_result_v2(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_secret_read_result_v2(out, v, depth)
-    _decode_secret_read_result_v2_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -11676,7 +11647,6 @@ def _encode_wrap_key_result_at(v, depth):
     _check_wrap_key_result(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_wrap_key_result(out, v, depth)
-    _decode_wrap_key_result_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -11711,7 +11681,6 @@ def _encode_unwrap_key_result_at(v, depth):
     _check_unwrap_key_result(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_unwrap_key_result(out, v, depth)
-    _decode_unwrap_key_result_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 

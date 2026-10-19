@@ -131,6 +131,9 @@ type Holder struct {
 	// guards the slice, never a call.
 	keyChangedMu sync.Mutex
 	keyChanged   []*func() error
+	// wrapCreating holds, by account, the wrapping key creation running in
+	// this holder; it closes when that creation ends. Guarded by mu.
+	wrapCreating map[string]chan struct{}
 }
 
 // OnLocalKeyChange adds changed, called after each committed revoke or
@@ -365,6 +368,17 @@ func (h *Holder) Limits() wire.Limits {
 	return wire.Limits{MaxCredentials: int64(h.cfg.MaxCredentials), MaxSecretBytes: max,
 		TombstoneRetentionMs: h.cfg.TombstoneRetention.Milliseconds(), AuditRetentionMs: h.cfg.AuditRetention.Milliseconds(),
 		AuditCapacity: int64(h.cfg.AuditCapacity), SecureStore: wire.SecureStore(store), SupportedKinds: slices.Clone(SupportedKinds)}
+}
+
+// awaitStore lets a store that is reopening finish within ctx before the call
+// takes the holder lock, so calls under that lock find it open or try once.
+func (h *Holder) awaitStore(ctx context.Context) {
+	if ctx == nil {
+		return
+	}
+	if r, ok := h.store().(*recoveringStore); ok {
+		r.await(ctx)
+	}
 }
 
 func (h *Holder) store() Backend {
@@ -618,6 +632,7 @@ func (h *Holder) StoreLocalKey(caller wire.Subject, reg wire.Registration) wire.
 // whole Store once more, admission included.
 func (h *Holder) register(caller wire.Subject, expected string, reg wire.Registration, localKey bool, guard AuthorizationGuard, scoped bool, w UnlockWait) wire.StoreResult {
 	defer clear(reg.Secret)
+	h.awaitStore(w.ctx)
 	result, locked := h.registerOnce(caller, expected, reg, localKey, guard, scoped)
 	if !locked {
 		return result
@@ -743,6 +758,7 @@ func (h *Holder) Rotate(caller wire.Subject, expected string, rotation wire.Rota
 // unlock when w allows it and the admitted write found the store locked.
 func (h *Holder) rotate(caller wire.Subject, expected string, rotation wire.Rotation, guard AuthorizationGuard, scoped bool, w UnlockWait) wire.RotateResult {
 	defer clear(rotation.Secret)
+	h.awaitStore(w.ctx)
 	result, locked, localKey := h.rotateOnce(caller, expected, rotation, guard, scoped)
 	if locked {
 		if retry, _ := h.unlock(caller, w); retry {
@@ -1306,6 +1322,7 @@ func (h *Holder) evaluate(ctx context.Context, use wire.Use, decide Decider, rea
 	if !validUse(use) {
 		return wire.ApplyOutcomeInvalid, "", nil
 	}
+	h.awaitStore(ctx)
 	h.mu.Lock()
 	account := use.Subject.Account
 	auditEntry := func(outcome wire.ApplyOutcome, revision, detail string) wire.AuditEntry {
@@ -1410,7 +1427,10 @@ func (h *Holder) evaluate(ctx context.Context, use wire.Use, decide Decider, rea
 	if backend == nil || r.Key == "" {
 		return finish(wire.ApplyOutcomeUnavailable, r.Revision, "")
 	}
-	secret, err := backendGet(ctx, backend, r.Key)
+	// Under the holder lock a store still reopening is tried once.
+	getCtx, cancelGet := withoutWaiting(ctx)
+	secret, err := backendGet(getCtx, backend, r.Key)
+	cancelGet()
 	defer clear(secret)
 	if decision, detail := checkGuard(); decision != Authorized {
 		outcome := wire.ApplyOutcomeUnavailable

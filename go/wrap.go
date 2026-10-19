@@ -7,6 +7,8 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"slices"
+	"strings"
 
 	wire "github.com/openabstractions/abstraction-credentials/go/abstraction/credentials/api"
 )
@@ -47,11 +49,12 @@ func (h *Holder) WrapKey(caller wire.Subject, scope string, key, aad []byte) wir
 	if !validSubject(caller) || !validWrapScope(scope) || len(key) != WrapKeyBytes || len(aad) > MaxWrapAADBytes {
 		return wire.WrapKeyResult{Outcome: wire.WrapKeyOutcomeInvalid}
 	}
-	master, outcome := h.wrapKey(caller, true)
+	masters, outcome := h.wrapKeys(caller, true)
 	if outcome != "" {
 		return wire.WrapKeyResult{Outcome: wire.WrapKeyOutcomeUnavailable}
 	}
-	defer clear(master)
+	defer clearAll(masters)
+	master := masters[0]
 	aead, err := wrapAEAD(master)
 	if err != nil {
 		h.report(err)
@@ -68,8 +71,8 @@ func (h *Holder) WrapKey(caller wire.Subject, scope string, key, aad []byte) wir
 }
 
 // UnwrapKey returns the data key WrapKey wrapped for scope and aad under
-// caller's current wrapping key, or mismatch: another scope or aad, a
-// damaged wrapped key, or a wrapping key revoked, lost or replaced since.
+// any active wrapping key of caller's account, or mismatch: another scope
+// or aad, a damaged wrapped key, or a wrapping key revoked or lost since.
 func (h *Holder) UnwrapKey(caller wire.Subject, scope string, wrapped, aad []byte) wire.UnwrapKeyResult {
 	if !validSubject(caller) || !validWrapScope(scope) || len(wrapped) < 1 || len(wrapped) > 128 || len(aad) > MaxWrapAADBytes {
 		return wire.UnwrapKeyResult{Outcome: wire.UnwrapKeyOutcomeInvalid}
@@ -77,7 +80,7 @@ func (h *Holder) UnwrapKey(caller wire.Subject, scope string, wrapped, aad []byt
 	if len(wrapped) != wrappedBytes || wrapped[0] != wrapVersion {
 		return wire.UnwrapKeyResult{Outcome: wire.UnwrapKeyOutcomeMismatch}
 	}
-	master, outcome := h.wrapKey(caller, false)
+	masters, outcome := h.wrapKeys(caller, false)
 	switch outcome {
 	case "":
 	case "absent":
@@ -85,18 +88,21 @@ func (h *Holder) UnwrapKey(caller wire.Subject, scope string, wrapped, aad []byt
 	default:
 		return wire.UnwrapKeyResult{Outcome: wire.UnwrapKeyOutcomeUnavailable}
 	}
-	defer clear(master)
-	aead, err := wrapAEAD(master)
-	if err != nil {
-		h.report(err)
-		return wire.UnwrapKeyResult{Outcome: wire.UnwrapKeyOutcomeUnavailable}
+	defer clearAll(masters)
+	// A wrapped key names no wrapping key: each active key of the account
+	// is tried, the one WrapKey uses first.
+	for _, master := range masters {
+		aead, err := wrapAEAD(master)
+		if err != nil {
+			h.report(err)
+			return wire.UnwrapKeyResult{Outcome: wire.UnwrapKeyOutcomeUnavailable}
+		}
+		nonce := wrapped[1 : 1+aead.NonceSize()]
+		if key, err := aead.Open(nil, nonce, wrapped[1+aead.NonceSize():], wrapAssociated(scope, aad)); err == nil {
+			return wire.UnwrapKeyResult{Outcome: wire.UnwrapKeyOutcomeUnwrapped, Key: key}
+		}
 	}
-	nonce := wrapped[1 : 1+aead.NonceSize()]
-	key, err := aead.Open(nil, nonce, wrapped[1+aead.NonceSize():], wrapAssociated(scope, aad))
-	if err != nil {
-		return wire.UnwrapKeyResult{Outcome: wire.UnwrapKeyOutcomeMismatch}
-	}
-	return wire.UnwrapKeyResult{Outcome: wire.UnwrapKeyOutcomeUnwrapped, Key: key}
+	return wire.UnwrapKeyResult{Outcome: wire.UnwrapKeyOutcomeMismatch}
 }
 
 func validWrapScope(scope string) bool {
@@ -130,82 +136,142 @@ func wrapAssociated(scope string, aad []byte) []byte {
 	return append(out, aad...)
 }
 
-// wrapKey reads caller's account wrapping key. outcome is "" with the key,
-// "absent" when the account holds no active wrapping key and create is
-// false, and "unavailable" when the store cannot be read or written. With
-// create, an account without an active key gets a new one.
-func (h *Holder) wrapKey(caller wire.Subject, create bool) ([]byte, string) {
-	for attempt := 0; attempt < 2; attempt++ {
+// wrapKeys reads caller's account wrapping keys, the one WrapKey uses
+// first. outcome is "" with at least one key, "absent" when the account
+// holds no active wrapping key and create is false, and "unavailable" when
+// the store cannot be read or written. With create, an account without an
+// active key gets one: one creation per account runs in this holder, and
+// every other caller waits for it and then reads the key that stands.
+func (h *Holder) wrapKeys(caller wire.Subject, create bool) ([][]byte, string) {
+	for attempt := 0; attempt < 3; attempt++ {
 		h.mu.Lock()
 		if h.sweep(caller.Account) != nil {
 			h.mu.Unlock()
 			return nil, "unavailable"
 		}
-		r := h.activeWrapKey(caller.Account)
+		records := h.activeWrapKeys(caller.Account)
 		backend := h.store()
-		var key, revision, name string
-		if r != nil {
-			key, revision, name = r.Key, r.Revision, r.Name
-		}
-		h.mu.Unlock()
 		if backend == nil {
+			h.mu.Unlock()
 			return nil, "unavailable"
 		}
-		if r == nil {
+		if len(records) == 0 {
 			if !create {
+				h.mu.Unlock()
 				return nil, "absent"
 			}
-			if outcome := h.createWrapKey(caller); outcome != "" {
+			if creating := h.wrapCreating[caller.Account]; creating != nil {
+				h.mu.Unlock()
+				<-creating
+				continue
+			}
+			creating := make(chan struct{})
+			if h.wrapCreating == nil {
+				h.wrapCreating = map[string]chan struct{}{}
+			}
+			h.wrapCreating[caller.Account] = creating
+			h.mu.Unlock()
+			outcome := func() string {
+				// The creation ends for the waiters however createWrapKey
+				// returns, a recovered panic included.
+				defer func() {
+					h.mu.Lock()
+					delete(h.wrapCreating, caller.Account)
+					close(creating)
+					h.mu.Unlock()
+				}()
+				return h.createWrapKey(caller)
+			}()
+			if outcome != "" {
 				return nil, outcome
 			}
 			continue
 		}
-		held, err := backend.Get(key)
-		if errors.Is(err, ErrNotFound) {
-			// The bytes left the platform store: the record reads lost, and
-			// the next WrapKey makes a new key.
-			h.mu.Lock()
-			if current := h.state.Accounts[caller.Account][name]; current != nil && current.Revision == revision && current.State == "active" {
-				if err := h.saveLost(caller.Account, current); err != nil {
-					h.mu.Unlock()
-					return nil, "unavailable"
+		if create {
+			// WrapKey uses the first key only; an unreadable later key
+			// never stops it.
+			records = records[:1]
+		}
+		type held struct{ key, revision, name string }
+		keys := make([]held, len(records))
+		for i, r := range records {
+			keys[i] = held{r.Key, r.Revision, r.Name}
+		}
+		h.mu.Unlock()
+		var masters [][]byte
+		lost := false
+		for _, k := range keys {
+			bytes, err := backend.Get(k.key)
+			if errors.Is(err, ErrNotFound) {
+				// The bytes left the platform store: the record reads lost.
+				h.mu.Lock()
+				if current := h.state.Accounts[caller.Account][k.name]; current != nil && current.Revision == k.revision && current.State == "active" {
+					if err := h.saveLost(caller.Account, current); err != nil {
+						h.mu.Unlock()
+						clearAll(masters)
+						return nil, "unavailable"
+					}
 				}
+				h.mu.Unlock()
+				lost = true
+				continue
 			}
-			h.mu.Unlock()
+			if err != nil {
+				h.reportBackend("wrap_get", err)
+				clearAll(masters)
+				return nil, "unavailable"
+			}
+			master := make([]byte, WrapKeyBytes)
+			n, err := hex.Decode(master, bytes)
+			wellFormed := err == nil && n == WrapKeyBytes && len(bytes) == 2*WrapKeyBytes
+			clear(bytes)
+			if !wellFormed {
+				clear(master)
+				clearAll(masters)
+				h.report(errors.New("credentials: the account's wrapping key is not 32 bytes of hex"))
+				return nil, "unavailable"
+			}
+			masters = append(masters, master)
+		}
+		if lost {
+			// WrapKey uses the key that stands after the lost ones are marked.
+			clearAll(masters)
 			if !create {
+				if attempt < 2 {
+					continue
+				}
 				return nil, "absent"
 			}
 			continue
 		}
-		if err != nil {
-			h.reportBackend("wrap_get", err)
-			return nil, "unavailable"
-		}
-		defer clear(held)
-		master := make([]byte, WrapKeyBytes)
-		if n, err := hex.Decode(master, held); err != nil || n != WrapKeyBytes || len(held) != 2*WrapKeyBytes {
-			clear(master)
-			h.report(errors.New("credentials: the account's wrapping key is not 32 bytes of hex"))
-			return nil, "unavailable"
-		}
-		return master, ""
+		return masters, ""
 	}
 	return nil, "unavailable"
 }
 
-// activeWrapKey is account's newest active wrapping key record, or nil.
-// h.mu is held.
-func (h *Holder) activeWrapKey(account string) *record {
-	var newest *record
+func clearAll(keys [][]byte) {
+	for _, k := range keys {
+		clear(k)
+	}
+}
+
+// activeWrapKeys are account's active wrapping key records, the first
+// registered first. Every holder over the same state takes the same first
+// key, whichever registered a second one. h.mu is held.
+func (h *Holder) activeWrapKeys(account string) []*record {
+	var active []*record
 	for _, r := range h.state.Accounts[account] {
-		if r.Kind != KindWrapKey || publicState(r) != wire.StateActive {
-			continue
-		}
-		if newest == nil || r.Registered.After(newest.Registered) {
-			newest = r
+		if r.Kind == KindWrapKey && publicState(r) == wire.StateActive {
+			active = append(active, r)
 		}
 	}
-	return newest
+	slices.SortFunc(active, func(a, b *record) int {
+		if c := a.Registered.Compare(b.Registered); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return active
 }
 
 // createWrapKey registers a new random wrapping key for caller's account.
@@ -237,4 +303,3 @@ func (h *Holder) createWrapKey(caller wire.Subject) string {
 // wrapKeyRotation refuses a Rotate of a wrapping key: its bytes are made
 // only by createWrapKey. Revoke stays open, and clears every envelope.
 func wrapKeyRotation(r *record) bool { return r != nil && r.Kind == KindWrapKey }
-

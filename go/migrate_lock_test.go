@@ -1,6 +1,7 @@
 package credentials
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,7 +13,7 @@ import (
 // first reads the lock as held elsewhere.
 func TestMigrationLockPassesToTheWaitingStart(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "credentials")
-	release, ok := lockMigration(dir)
+	release, ok := lockMigration(context.Background(), dir)
 	if !ok {
 		t.Fatal("the first start did not take the lock")
 	}
@@ -21,7 +22,7 @@ func TestMigrationLockPassesToTheWaitingStart(t *testing.T) {
 	}
 	wait := migrationLockWait
 	migrationLockWait = 50 * time.Millisecond
-	if _, ok := lockMigration(dir); ok {
+	if _, ok := lockMigration(context.Background(), dir); ok {
 		migrationLockWait = wait
 		t.Fatal("a second start took a held lock")
 	}
@@ -29,7 +30,7 @@ func TestMigrationLockPassesToTheWaitingStart(t *testing.T) {
 	defer func() { migrationLockWait = wait }()
 	taken := make(chan func(), 1)
 	go func() {
-		second, ok := lockMigration(dir)
+		second, ok := lockMigration(context.Background(), dir)
 		if !ok {
 			second = nil
 		}

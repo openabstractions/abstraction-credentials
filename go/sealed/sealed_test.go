@@ -110,3 +110,23 @@ func TestSealedOtherKeyFails(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSealedFrameAt(t *testing.T) {
+	s, _, _ := newStream(t, 1000)
+	plain := make([]byte, 3500)
+	rand.Read(plain)
+	var out bytes.Buffer
+	if err := s.Seal(context.Background(), bytes.NewReader(plain), &out); err != nil {
+		t.Fatal(err)
+	}
+	r := bytes.NewReader(out.Bytes())
+	for k := range int64(4) {
+		got, err := s.FrameAt(r, k, nil)
+		if err != nil || !bytes.Equal(got, plain[k*1000:min(k*1000+1000, 3500)]) {
+			t.Fatalf("frame %d: %v", k, err)
+		}
+	}
+	if _, err := s.FrameAt(r, 4, nil); !errors.Is(err, ErrDamaged) {
+		t.Fatalf("past the end: %v", err)
+	}
+}

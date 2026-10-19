@@ -2,8 +2,10 @@ package credentials
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -206,7 +208,7 @@ type windowsCredentialsConstructors struct {
 	credentialManager func() (Backend, error)
 	dpapiFile         func(dir string) (Backend, error)
 	// lock takes the state's migration lock; nil uses lockMigration.
-	lock func(dir string) (func(), bool)
+	lock func(ctx context.Context, dir string) (func(), bool)
 }
 
 // newWindowsCredentialsBackend opens the store the state is bound to. A store
@@ -332,18 +334,61 @@ func OpenPlatformStore(dir, namespace, account string, report func(error)) (back
 		}, nil, report)
 		return backend, release, nil
 	case "darwin":
-		return newMacOSCredentialsBackend(dir, macOSKeychainConstructors{
+		backend, release = openMacOSStore(dir, macOSKeychainConstructors{
 			dataProtection: NewKeychain,
 			loginPath:      DefaultLoginKeychainPath,
 			loginAt:        NewLoginKeychainAt,
 			disableUI:      initializeLoginKeychainReceiver,
-		}), release, nil
+		}, report)
+		return backend, release, nil
 	case "linux":
-		backend, err = openLinuxStore(dir, linuxConstructors{
+		return openLinuxStoreRecovering(dir, linuxConstructors{
 			file:          NewFileBackend,
 			secretService: func() (Backend, error) { return NewSecretService("") },
-		})
-		return backend, release, err
+		}, report)
 	}
 	return nil, release, ErrUnsupportedPlatform
+}
+
+// openMacOSStore opens the Keychain the state is bound to; one out of reach
+// at start is tried again on each call.
+func openMacOSStore(dir string, constructors macOSKeychainConstructors, report func(error)) (Backend, func()) {
+	backend := newMacOSCredentialsBackend(dir, constructors)
+	if u, ok := backend.(unreachable); ok && report != nil {
+		report(fmt.Errorf("credentials: the %s store is unavailable at start: %v", u.name, u.cause))
+	}
+	start := backend.Name()
+	return recoverable(backend, boundStore(start, unavailableMacOSKeychain), func(context.Context) (Backend, func(), error) {
+		// A start bound to a Keychain whose marker is still unwritten waits
+		// for a restart: a reopen writes no marker that could choose the
+		// other Keychain.
+		if start != unavailableMacOSKeychain {
+			if _, err := os.Lstat(macOSKeychainMarker(dir)); err != nil {
+				return nil, nil, fmt.Errorf("credentials: the Keychain marker is unreadable: %w", err)
+			}
+		}
+		b, err := reachable(newMacOSCredentialsBackend(dir, constructors))
+		return b, func() {}, err
+	}, report)
+}
+
+// openLinuxStoreRecovering opens the chosen Linux store; one out of reach at
+// start is tried again on each call, and never replaced by another store.
+func openLinuxStoreRecovering(dir string, constructors linuxConstructors, report func(error)) (Backend, func(), error) {
+	backend, err := openLinuxStore(dir, constructors)
+	if err != nil {
+		return backend, func() {}, err
+	}
+	if u, ok := backend.(unreachable); ok && report != nil {
+		report(fmt.Errorf("credentials: the %s store is unavailable at start: %v", u.name, u.cause))
+	}
+	backend, release := recoverable(backend, boundStore(backend.Name(), unavailableLinuxStore), func(context.Context) (Backend, func(), error) {
+		b, err := openLinuxStore(dir, constructors)
+		if err != nil {
+			return nil, nil, err
+		}
+		b, err = reachable(b)
+		return b, func() {}, err
+	}, report)
+	return backend, release, nil
 }

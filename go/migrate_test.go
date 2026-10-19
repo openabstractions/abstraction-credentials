@@ -57,7 +57,7 @@ type migrationState struct {
 	revs    []string
 	// namespace is the holder namespace; lock overrides the migration lock.
 	namespace string
-	lock      func(string) (func(), bool)
+	lock      func(context.Context, string) (func(), bool)
 	// reports are the migration failures the starts reported.
 	reports []error
 }
@@ -371,7 +371,7 @@ func TestLinuxStoreMarkerBesideTheFolder(t *testing.T) {
 }
 
 // noLock lets a nested start run as if the cross-process lock were absent.
-func noLock(string) (func(), bool) { return func() {}, true }
+func noLock(context.Context, string) (func(), bool) { return func() {}, true }
 
 // TestConcurrentStartsNeverTurnRegistrationsLost: a second start runs to
 // completion inside the first start's verify, pending and marker steps. With

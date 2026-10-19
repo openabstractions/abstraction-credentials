@@ -143,7 +143,7 @@ func (h *Host) Serve(ctx context.Context) error {
 				reader := &secretReaderReceiver{receiver: base}
 				defer func() { clear(reader.value) }()
 				var reply []byte
-				reply, err = wire.ServeEndpoint(call.Frame, "openabstractions", "",
+				reply, err = wire.ServeEndpointContext(listen.CallContext(call), call.Frame, "openabstractions", "",
 					&wire.HolderDispatcher{Handler: &holderReceiver{base}},
 					&wire.ApplierDispatcher{Handler: &applierReceiver{base}},
 					&wire.SecretReaderDispatcher{Handler: reader},

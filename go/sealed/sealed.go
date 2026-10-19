@@ -30,6 +30,10 @@ import (
 // chunkSize is the frame size of stored request text.
 const chunkSize = 64 << 10
 
+// Chunk is the frame size of stored request text; the runtime's text store
+// seals with it.
+const Chunk = chunkSize
+
 // keyBytes is the size of a data key.
 const keyBytes = 32
 
@@ -82,7 +86,7 @@ func New(key []byte, salt [SaltBytes]byte, bound []byte, frame int) (*Stream, er
 }
 
 // workers is how many frames are sealed or opened at once.
-func workers() int { return min(max(runtime.GOMAXPROCS(0), 1), 8) }
+func workers() int { return max(runtime.GOMAXPROCS(0), 1) }
 
 func (s *Stream) nonce(count uint64) []byte {
 	n := make([]byte, 0, 12)
@@ -404,3 +408,34 @@ func (r *Reader) Close() error {
 	r.worker.Wait()
 	return nil
 }
+
+// FrameAt opens frame k of a stream stored in r, using buf for its
+// ciphertext, and returns its plaintext, which lies in buf. Frames sit at
+// fixed offsets, so a stored stream reads at any plaintext offset.
+func (s *Stream) FrameAt(r io.ReaderAt, k int64, buf []byte) ([]byte, error) {
+	off := k * int64(4+s.sealedFrame())
+	var head [4]byte
+	if _, err := r.ReadAt(head[:], off); err != nil {
+		return nil, ErrDamaged
+	}
+	n := int(binary.BigEndian.Uint32(head[:]))
+	if n < s.aead.Overhead() || n > s.sealedFrame() {
+		return nil, ErrDamaged
+	}
+	if cap(buf) < n {
+		buf = make([]byte, n)
+	}
+	buf = buf[:n]
+	if got, err := r.ReadAt(buf, off+4); got != n && err != nil {
+		return nil, ErrDamaged
+	}
+	last := n < s.sealedFrame()
+	plain, err := s.aead.Open(buf[:0], s.nonce(uint64(k)), buf, s.aad(uint64(k), last))
+	if err != nil {
+		return nil, ErrDamaged
+	}
+	return plain, nil
+}
+
+// FramePlain is the plaintext size of every frame but the last.
+func (s *Stream) FramePlain() int { return s.frame }

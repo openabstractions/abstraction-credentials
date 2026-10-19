@@ -76,14 +76,23 @@ func windowsMigrationLock(dir string) string {
 var heldLocks sync.Map
 
 // lockMigration takes the state's migration lock through the CAS process
-// lock, waiting up to migrationLockWait. It returns false when the lock is
-// held elsewhere. The returned release closes the lock file once; later calls
-// do nothing.
-func lockMigration(dir string) (func(), bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), migrationLockWait)
+// lock, waiting while ctx lasts and at most migrationLockWait. It returns
+// false when the lock is held elsewhere. The returned release closes the lock
+// file once; later calls do nothing.
+func lockMigration(ctx context.Context, dir string) (func(), bool) {
+	path := strings.TrimSuffix(windowsMigrationLock(dir), ".lock")
+	if waitsForNothing(ctx) {
+		// A call without a caller takes the lock only when it is free now. A
+		// start that takes it between this look and LockContext makes this
+		// call wait up to migrationLockWait: cas offers no single try.
+		if held, err := cas.LockHeld(path); err != nil || held {
+			return nil, false
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, migrationLockWait)
 	defer cancel()
 	// cas.LockContext locks <path>.lock: the lock file every start has used.
-	unlock, err := cas.LockContext(ctx, strings.TrimSuffix(windowsMigrationLock(dir), ".lock"), false)
+	unlock, err := cas.LockContext(ctx, path, false)
 	if err != nil {
 		return nil, false
 	}
@@ -339,10 +348,40 @@ func openWindowsStore(dir, namespace string, constructors windowsCredentialsCons
 	if lock == nil {
 		lock = lockMigration
 	}
-	unlock, locked := lock(dir)
+	unlock, locked := lock(context.Background(), dir)
 	backend := openWindowsStoreLocked(dir, namespace, constructors, step, report, locked)
-	if !locked {
-		return backend, func() {}
+	// A start that finds the lock held elsewhere, or its store out of reach,
+	// tries again on each call: once it holds the lock it opens what the
+	// state is bound to. A reopen serves the store the state is bound to, or
+	// the DPAPI file store another start migrated it to.
+	if _, out := backend.(unreachable); !locked || out {
+		if locked {
+			unlock()
+		}
+		return recoverable(backend, boundStore(backend.Name(), unavailableWindowsStore, StoreWindowsDPAPIFile), func(ctx context.Context) (Backend, func(), error) {
+			unlock, locked := lock(ctx, dir)
+			if !locked {
+				return nil, nil, errors.New("credentials: another start holds the migration lock")
+			}
+			// A panic in the migration gives the lock back.
+			opening := true
+			defer func() {
+				if opening {
+					unlock()
+				}
+			}()
+			opened, err := reachable(openWindowsStoreLocked(dir, namespace, constructors, step, report, true))
+			opening = false
+			if err != nil {
+				unlock()
+				return nil, nil, err
+			}
+			if opened.Name() != StoreWindowsCredentialManager {
+				unlock()
+				unlock = func() {}
+			}
+			return opened, unlock, nil
+		}, report)
 	}
 	if backend.Name() == StoreWindowsCredentialManager {
 		return backend, unlock
