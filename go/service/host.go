@@ -9,7 +9,6 @@ import (
 	"github.com/openabstractions/abstraction-rights/go/service/enforce"
 	"os/user"
 	"sync"
-	"time"
 
 	credentials "github.com/openabstractions/abstraction-credentials/go"
 	wire "github.com/openabstractions/abstraction-credentials/go/abstraction/credentials/api"
@@ -121,28 +120,18 @@ func (h *Host) Serve(ctx context.Context) error {
 			defer h.workers.Done()
 			defer release()
 			defer conn.Close()
-			// The request is read within the call budget. A manager@1 Store or
-			// Rotate then runs as long as its caller's wait (CRED-B4); every
-			// other call keeps the call budget.
-			callCtx, cancel := context.WithTimeout(h.ctx, callCeiling)
+			// The call runs until its caller's deadline, its close or
+			// shutdown; the receiver limits only stalled I/O. An
+			// unlock bounds its own wait.
+			callCtx, cancel := context.WithCancel(h.ctx)
 			defer cancel()
-			receiving := time.AfterFunc(callBudget, func() { conn.Close() })
 			call, err := listen.ReceiveFramed(callCtx, conn, listen.Program, MaxFrameBytes)
 			if call != nil {
 				defer call.Close()
 				defer clear(call.Frame)
 			}
-			if !receiving.Stop() && err == nil {
-				err = context.DeadlineExceeded
-			}
 			if err == nil {
-				budget := callCtx
-				if !callerTimed(call.Frame) {
-					var end context.CancelFunc
-					budget, end = context.WithTimeout(callCtx, callBudget)
-					defer end()
-				}
-				base := receiver{host: h, call: call, ctx: budget}
+				base := receiver{host: h, call: call, ctx: call.WaitContext()}
 				contract, _, _ := wire.ServiceMethod(call.Frame)
 				switch contract {
 				case credentials.ManagerContract, credentials.ApplierV3Contract, credentials.ReaderV2Contract:
@@ -166,11 +155,7 @@ func (h *Host) Serve(ctx context.Context) error {
 					&wire.WrapDispatcher{Handler: &wrapReceiver{base}})
 				defer clear(reply)
 				if err == nil {
-					// The reply is written, and the caller's close awaited,
-					// within the call budget whatever the call's own budget.
-					replying := time.AfterFunc(callBudget, func() { conn.Close() })
 					err = call.Reply(reply)
-					replying.Stop()
 				}
 			}
 			if err != nil && h.OnError != nil && h.ctx.Err() == nil {

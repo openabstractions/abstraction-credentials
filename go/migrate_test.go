@@ -380,9 +380,6 @@ func noLock(string) (func(), bool) { return func() {}, true }
 // registration stays applied and the new store keeps N items.
 func TestConcurrentStartsNeverTurnRegistrationsLost(t *testing.T) {
 	const n = 3
-	wait := migrationLockWait
-	migrationLockWait = 50 * time.Millisecond
-	defer func() { migrationLockWait = wait }()
 	for _, locked := range []bool{true, false} {
 		for _, at := range []string{stepVerify, stepPending, stepMarker} {
 			t.Run(fmt.Sprintf("lock=%v/%s", locked, at), func(t *testing.T) {
@@ -395,7 +392,11 @@ func TestConcurrentStartsNeverTurnRegistrationsLost(t *testing.T) {
 				store, outcomes, outer, _ := s.startHolder(t, func(step string) error {
 					if step == at && !ran {
 						ran = true
+						// Only the nested start meets the held lock; it waits briefly.
+						wait := migrationLockWait
+						migrationLockWait = 50 * time.Millisecond
 						innerStore, innerOutcomes, h, _ := s.startHolder(t, nil)
+						migrationLockWait = wait
 						inner = h
 						// Without the lock the nested start migrates; with it, the
 						// Credential Manager it cannot migrate reads unavailable.

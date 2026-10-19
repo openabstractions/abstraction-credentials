@@ -10,7 +10,7 @@ inline void require(bool ok,const char* what){if(!ok)throw api::ServiceError("in
 // secret bytes. No call is retried.
 class Holder {
 public:
- explicit Holder(std::string endpoint):transport_(std::move(endpoint),ipc::kDefaultCallBudgetMs,ipc::kDefaultMaxFrame){}
+ explicit Holder(std::string endpoint):transport_(std::move(endpoint),ipc::kNoCallLimit,ipc::kDefaultMaxFrame){}
  Holder(std::string endpoint,ipc::Deadline deadline):transport_(std::move(endpoint),deadline,ipc::kDefaultMaxFrame){}
  Holder with_server_expectation(std::optional<ipc::ServerExpectation> server)const{auto copy=*this;copy.transport_=transport_.with_server_expectation(std::move(server));return copy;}
  Holder with_cancellation(ipc::CancellationToken token)const{auto copy=*this;copy.transport_=transport_.with_cancellation(std::move(token));return copy;}
@@ -45,7 +45,7 @@ private: ipc::FrameTransport transport_;
 // designated as an enforcer receives anything but forbidden.
 class Applier {
 public:
- explicit Applier(std::string endpoint):transport_(std::move(endpoint),ipc::kDefaultCallBudgetMs,ipc::kDefaultMaxFrame){}
+ explicit Applier(std::string endpoint):transport_(std::move(endpoint),ipc::kNoCallLimit,ipc::kDefaultMaxFrame){}
  Applier(std::string endpoint,ipc::Deadline deadline):transport_(std::move(endpoint),deadline,ipc::kDefaultMaxFrame){}
  Applier with_server_expectation(std::optional<ipc::ServerExpectation> server)const{auto copy=*this;copy.transport_=transport_.with_server_expectation(std::move(server));return copy;}
  Applier with_cancellation(ipc::CancellationToken token)const{auto copy=*this;copy.transport_=transport_.with_cancellation(std::move(token));return copy;}

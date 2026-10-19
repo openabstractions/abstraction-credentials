@@ -60,6 +60,10 @@ type UnlockWait struct {
 	wait time.Duration
 }
 
+// UndatedUnlockWait is how long a Store or Rotate that names neither a
+// deadline nor a wait waits for the person to unlock the store.
+const UndatedUnlockWait = 5 * time.Second
+
 // WaitForUnlock lets the call ask for the OS unlock prompt and wait for the
 // answer until one second before the end of wait, or of ctx when wait is zero
 // or ctx ends first. wait is 0..2 minutes; a longer wait is cut to 2 minutes.
@@ -130,6 +134,10 @@ func (h *Holder) unlock(caller wire.Subject, w UnlockWait) (bool, lockedState) {
 		if own := time.Now().Add(w.wait); !bounded || own.Before(deadline) {
 			deadline, bounded = own, true
 		}
+	} else if !bounded {
+		// A call with neither a deadline nor a wait waits the declared
+		// undated unlock wait for the person.
+		deadline, bounded = time.Now().Add(UndatedUnlockWait), true
 	}
 	if bounded {
 		var cancel context.CancelFunc

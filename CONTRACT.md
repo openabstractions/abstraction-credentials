@@ -648,9 +648,10 @@ describes creator identity tracking.
 
 `manager@1` Store and Rotate take `wait_ms`, 0..120000; another value reads
 `invalid`. The call waits for the person's answer until `wait_ms` less one
-second; a zero `wait_ms` keeps the call budget of five seconds. The receiving
-host reads every request within that budget and lets a Store or Rotate run for
-its caller's wait. Every `manager@1`, `applier@3` and `reader@2` outcome that
+second; a zero `wait_ms`, and a holder Store or Rotate whose caller sets no
+deadline, waits five seconds. Every other call runs until its
+caller's deadline or close, and the receiving host limits only stalled I/O
+(`IPC-D6`). Every `manager@1`, `applier@3` and `reader@2` outcome that
 reads `unavailable` carries the store's availability, computed from the
 store's lock state and the unlock gate and never from error text:
 `availability_cause` is `locked` while the OS holds the store locked and

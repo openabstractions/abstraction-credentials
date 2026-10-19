@@ -20,20 +20,7 @@ const (
 	// maxUnlockWait bounds Store and Rotate's wait_ms (CRED-B4): the Secret
 	// Service prompt's lifetime.
 	maxUnlockWait = 120 * time.Second
-	// callBudget is the budget of every call other than a waiting Store or
-	// Rotate, and of reading any request.
-	callBudget = 5 * time.Second
-	// callCeiling bounds a manager@1 Store or Rotate, whose caller sets its
-	// own wait.
-	callCeiling = maxUnlockWait + callBudget
 )
-
-// callerTimed reports a call whose budget its caller sets: manager@1 Store
-// and Rotate.
-func callerTimed(frame []byte) bool {
-	contract, method, err := wire.ServiceMethod(frame)
-	return err == nil && contract == credentials.ManagerContract && (method == "Store" || method == "Rotate")
-}
 
 // availability fills the three availability members of an unavailable result
 // from the store's lock state and the program's unlock gate, never from error
@@ -155,11 +142,13 @@ func refusalOf(word string) refusal {
 
 type managerReceiver struct{ holderReceiver }
 
-// waiting returns this receiver bounded by the caller's wait: the call budget
-// when wait is zero, and otherwise the longer of the wait and the budget.
+// zeroWait is the wait a Store or Rotate with a zero wait_ms declares.
+const zeroWait = 5 * time.Second
+
+// waiting returns this receiver bounded by the wait the call declares: its
+// wait_ms, at least zeroWait.
 func (r *managerReceiver) waiting(wait time.Duration) (*managerReceiver, context.CancelFunc) {
-	budget := max(wait, callBudget)
-	ctx, cancel := context.WithTimeout(r.ctx, budget)
+	ctx, cancel := context.WithTimeout(r.ctx, max(wait, zeroWait))
 	bounded := *r
 	bounded.ctx = ctx
 	return &bounded, cancel
