@@ -8,3 +8,4 @@ path = "../rs/abstraction/credentials/api/rec.rs"
 
 [dependencies]
 abstraction-frame = { path = "../../abstraction-identity/rust-frame" }
+abstraction-rights-api = { path = "../../abstraction-rights/rust" }

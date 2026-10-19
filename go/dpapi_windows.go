@@ -201,7 +201,7 @@ func (b dpapiFile) Put(key string, secret []byte) error {
 		err = closeErr
 	}
 	if err == nil {
-		err = moveReplace(name, b.path(key))
+		err = replaceHolderState(name, b.path(key))
 	}
 	if err != nil {
 		//unchecked: best-effort removal of the temporary file on a path that already returns a definite error
@@ -209,20 +209,6 @@ func (b dpapiFile) Put(key string, secret []byte) error {
 		return fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	return nil
-}
-
-func moveReplace(from, to string) error {
-	src, err := windows.UTF16PtrFromString(from)
-	if err != nil {
-		return err
-	}
-	dst, err := windows.UTF16PtrFromString(to)
-	if err != nil {
-		return err
-	}
-	return retryStateRename(func() error {
-		return windows.MoveFileEx(src, dst, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
-	})
 }
 
 func (b dpapiFile) Get(key string) ([]byte, error) {

@@ -47,7 +47,7 @@ func TestRawReadSDKClearsTransientFramesAndNeverFallsBack(t *testing.T) {
 		fixture := &recordedExchange{handler: &wire.SecretReaderDispatcher{Handler: &readFixture{result: wire.SecretReadResult{Outcome: wire.SecretReadOutcomeRead, Value: &wire.SecretValue{Name: name, Revision: "current", Secret: []byte("private-test-value")}}}}}
 		r, err := readSecret(context.Background(), "alpha", fixture)
 		if name == "other" {
-			if !errors.Is(err, ErrInconsistent) || r.Value != nil {
+			if !errors.Is(err, errInconsistent) || r.Value != nil {
 				t.Fatal("wrong-name value retained")
 			}
 		} else {

@@ -10,7 +10,11 @@ import (
 	"errors"
 	"fmt"
 	rightsclient "github.com/openabstractions/abstraction-rights/go/client"
+	"github.com/openabstractions/abstraction-rights/go/service/enforce"
 	cursorcodec "github.com/openabstractions/abstraction-watch/go/cursor"
+	"io"
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -22,6 +26,7 @@ import (
 
 	wire "github.com/openabstractions/abstraction-credentials/go/abstraction/credentials/api"
 	identity "github.com/openabstractions/abstraction-identity"
+	"github.com/openabstractions/abstraction-identity/go/recordfile"
 	"github.com/openabstractions/abstraction-identity/remote"
 )
 
@@ -102,16 +107,18 @@ type record struct {
 }
 
 type stateFile struct {
-	Version  int                           `json:"version"`
-	Counter  uint64                        `json:"counter"`
-	Garbage  []string                      `json:"garbage"`
-	Accounts map[string]map[string]*record `json:"accounts"`
+	Version    int                           `json:"version"`
+	Counter    uint64                        `json:"counter"`
+	Garbage    []string                      `json:"garbage"`
+	Accounts   map[string]map[string]*record `json:"accounts"`
+	AuditEpoch string                        `json:"audit_epoch,omitempty"`
+	Audit      map[string]*journal           `json:"audit,omitempty"`
 }
 
 type journal struct {
-	next    int64
-	entries []wire.AuditEntry
-	times   []time.Time
+	Next    int64             `json:"next"`
+	Entries []wire.AuditEntry `json:"entries"`
+	Times   []time.Time       `json:"times"`
 }
 
 // Holder is safe for concurrent use.
@@ -120,7 +127,65 @@ type Holder struct {
 	cfg   Config
 	epoch string
 	state stateFile
-	audit map[string]*journal
+	// keyChanged holds the functions OnLocalKeyChange added; keyChangedMu
+	// guards the slice, never a call.
+	keyChangedMu sync.Mutex
+	keyChanged   []*func() error
+}
+
+// OnLocalKeyChange adds changed, called after each committed revoke or
+// rotation of a local key (KindLocalKey), before that method returns, and
+// after a read that finds a local key the holder recorded gone from its
+// store (VerifyLocalKey reads lost). A gateway window adds one to check its
+// live sessions again, so a revoked key ends them before the revoke returns
+// (abstraction-inference INF-W8). The functions run in the order they were
+// added, outside the holder's lock, and may read the holder. An error makes
+// the revoke or rotation read unavailable while the change stays committed,
+// as rights RIGHTS-R23 says of the decision policy; a read's call runs on a
+// goroutine of its own, and its error goes to Config.OnError. The returned
+// function removes changed for every change after it returns; it does not
+// wait for a call already running. A nil changed adds nothing.
+func (h *Holder) OnLocalKeyChange(changed func() error) (remove func()) {
+	if changed == nil {
+		return func() {}
+	}
+	entry := &changed
+	h.keyChangedMu.Lock()
+	h.keyChanged = append(h.keyChanged, entry)
+	h.keyChangedMu.Unlock()
+	return func() {
+		h.keyChangedMu.Lock()
+		defer h.keyChangedMu.Unlock()
+		h.keyChanged = slices.DeleteFunc(slices.Clone(h.keyChanged), func(e *func() error) bool { return e == entry })
+	}
+}
+
+// localKeyChanged calls every OnLocalKeyChange function and joins their
+// errors. Callers hold no holder lock.
+func (h *Holder) localKeyChanged() error {
+	h.keyChangedMu.Lock()
+	changed := h.keyChanged
+	h.keyChangedMu.Unlock()
+	var err error
+	for _, call := range changed {
+		err = errors.Join(err, (*call)())
+	}
+	return err
+}
+
+// openHolderState lets a reader retain the previous holder record while
+// the holder publishes its successor.
+func openHolderState(path string) (*os.File, error) {
+	return recordfile.Open(path)
+}
+
+func readHolderStateBytes(path string) ([]byte, error) {
+	f, err := openHolderState(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(f)
 }
 
 // Open loads StatePath when present and removes store items a crash left
@@ -160,17 +225,17 @@ func Open(cfg Config) (*Holder, error) {
 	if _, err := rand.Read(epoch[:]); err != nil {
 		return nil, err
 	}
-	h := &Holder{cfg: cfg, epoch: hex.EncodeToString(epoch[:]), audit: map[string]*journal{},
+	h := &Holder{cfg: cfg, epoch: hex.EncodeToString(epoch[:]),
 		state: stateFile{Version: 1, Accounts: map[string]map[string]*record{}}}
 	if cfg.StatePath != "" {
-		data, err := os.ReadFile(cfg.StatePath)
+		data, err := readHolderStateBytes(cfg.StatePath)
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 		case err != nil:
 			return nil, fmt.Errorf("credentials: read state: %w", err)
 		default:
 			var loaded stateFile
-			if err := json.Unmarshal(data, &loaded); err != nil || loaded.Version != 1 {
+			if err := json.Unmarshal(data, &loaded); err != nil || loaded.Version != 1 && loaded.Version != revokingStateVersion {
 				return nil, errors.New("credentials: state file unreadable")
 			}
 			if loaded.Accounts == nil {
@@ -188,6 +253,16 @@ func Open(cfg Config) (*Holder, error) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	changed, err := h.restoreAudit()
+	if err != nil {
+		return nil, err
+	}
+	if changed {
+		if err := h.save(); err != nil {
+			return nil, fmt.Errorf("credentials: save audit epoch: %w", err)
+		}
+	}
+	h.completeRevokes()
 	h.collectGarbage()
 	return h, nil
 }
@@ -212,6 +287,8 @@ func (h *Holder) reportBackend(operation string, err error) {
 	status := "failed"
 	if errors.Is(err, ErrNotFound) {
 		status = "not_found"
+	} else if errors.Is(err, ErrLocked) {
+		status = "locked"
 	} else if errors.Is(err, ErrUnavailable) {
 		status = "unavailable"
 	}
@@ -237,7 +314,18 @@ func (h *Holder) save() error {
 	if h.cfg.StatePath == "" {
 		return nil
 	}
-	data, err := json.Marshal(h.state)
+	// A file holding a revoking record is version 2, which a runtime that
+	// does not know revoking refuses rather than hand out its secret.
+	state := h.state
+	state.Version = 1
+	for _, records := range state.Accounts {
+		for _, r := range records {
+			if r.State == stateRevoking {
+				state.Version = revokingStateVersion
+			}
+		}
+	}
+	data, err := json.Marshal(state)
 	if err != nil {
 		return err
 	}
@@ -259,7 +347,7 @@ func (h *Holder) save() error {
 		err = closeErr
 	}
 	if err == nil {
-		err = retryStateRename(func() error { return os.Rename(name, h.cfg.StatePath) })
+		err = replaceHolderState(name, h.cfg.StatePath)
 	}
 	if err != nil {
 		//unchecked: best-effort temp-file cleanup on a path that already returns a definite error
@@ -365,7 +453,7 @@ func (h *Holder) storeKey(account, name, revision string) string {
 func stamp(t time.Time) string { return wire.FormatTimestamp(t) }
 
 func metadata(r *record) *wire.Metadata {
-	m := &wire.Metadata{Name: r.Name, Kind: r.Kind, Revision: r.Revision, State: r.State,
+	m := &wire.Metadata{Name: r.Name, Kind: r.Kind, Revision: r.Revision, State: publicState(r),
 		Scope:        wire.Scope{Targets: slices.Clone(r.Scope.Targets), Consumers: slices.Clone(r.Scope.Consumers)},
 		RegisteredBy: r.RegisteredBy, Registered: stamp(r.Registered), Header: r.Header}
 	if r.Expires != nil {
@@ -377,41 +465,133 @@ func metadata(r *record) *wire.Metadata {
 	return m
 }
 
-func (h *Holder) appendAudit(account string, entry wire.AuditEntry) {
-	j := h.audit[account]
-	if j == nil {
-		j = &journal{next: 1}
-		h.audit[account] = j
+// restoreAudit admits the old state layout and checks the journal's stored
+// sequence before it serves cursors. The List epoch remains per-open.
+func (h *Holder) restoreAudit() (bool, error) {
+	changed := false
+	if h.state.AuditEpoch == "" && len(h.state.Audit) == 0 {
+		h.state.AuditEpoch = h.epoch
+		changed = true
 	}
-	now := h.cfg.Now()
-	entry.Sequence, entry.Time = j.next, stamp(now)
-	j.next++
-	j.entries = append(j.entries, entry)
-	j.times = append(j.times, now)
-	if extra := len(j.entries) - h.cfg.AuditCapacity; extra > 0 {
-		j.entries = slices.Delete(j.entries, 0, extra)
-		j.times = slices.Delete(j.times, 0, extra)
+	epoch, err := hex.DecodeString(h.state.AuditEpoch)
+	if err != nil || len(epoch) != 8 || hex.EncodeToString(epoch) != h.state.AuditEpoch {
+		return false, errors.New("credentials: invalid audit epoch")
 	}
+	if h.state.Audit == nil {
+		h.state.Audit = map[string]*journal{}
+	}
+	cutoff := h.cfg.Now().Add(-h.cfg.AuditRetention)
+	for account, j := range h.state.Audit {
+		if account == "" || j == nil || j.Next <= int64(len(j.Entries)) || len(j.Entries) != len(j.Times) {
+			return false, errors.New("credentials: invalid audit journal")
+		}
+		for i, entry := range j.Entries {
+			if entry.Sequence != j.Next-int64(len(j.Entries)-i) || entry.Time != stamp(j.Times[i]) {
+				return false, errors.New("credentials: invalid audit journal entry")
+			}
+		}
+		if drop := j.auditDrop(cutoff, h.cfg.AuditCapacity); drop > 0 {
+			j.Entries, j.Times = slices.Clone(j.Entries[drop:]), slices.Clone(j.Times[drop:])
+			changed = true
+		}
+	}
+	return changed, nil
 }
 
-// sweep moves due records to expired and retires elapsed tombstones.
-func (h *Holder) sweep(account string) {
+func (j *journal) auditDrop(cutoff time.Time, capacity int) int {
+	drop := max(0, len(j.Entries)-capacity)
+	for drop < len(j.Times) && j.Times[drop].Before(cutoff) {
+		drop++
+	}
+	return drop
+}
+
+// saveJournal commits audit and any staged credential state in one save.
+// The caller owns rollback of its credential state on failure.
+func (h *Holder) saveJournal(account string, next *journal) error {
+	prior := h.state.Audit[account]
+	h.state.Audit[account] = next
+	if err := h.save(); err != nil {
+		if prior != nil {
+			h.state.Audit[account] = prior
+		} else {
+			delete(h.state.Audit, account)
+		}
+		h.report(err)
+		return err
+	}
+	return nil
+}
+
+func (h *Holder) saveAudit(account string, entries ...wire.AuditEntry) error {
+	next := journal{Next: 1}
+	if prior := h.state.Audit[account]; prior != nil {
+		next = journal{Next: prior.Next, Entries: slices.Clone(prior.Entries), Times: slices.Clone(prior.Times)}
+	}
+	if next.Next > math.MaxInt64-int64(len(entries)) {
+		err := errors.New("credentials: audit sequence exhausted")
+		h.report(err)
+		return err
+	}
+	now := h.cfg.Now().UTC()
+	for _, entry := range entries {
+		entry.Sequence, entry.Time = next.Next, stamp(now)
+		next.Next++
+		next.Entries = append(next.Entries, entry)
+		next.Times = append(next.Times, now)
+	}
+	drop := next.auditDrop(now.Add(-h.cfg.AuditRetention), h.cfg.AuditCapacity)
+	next.Entries = slices.Delete(next.Entries, 0, drop)
+	next.Times = slices.Delete(next.Times, 0, drop)
+	return h.saveJournal(account, &next)
+}
+
+// sweep advances due records and their audit in one save.
+func (h *Holder) sweep(account string) error {
 	records := h.state.Accounts[account]
-	now, changed := h.cfg.Now(), false
+	now := h.cfg.Now()
+	var next map[string]*record
+	var entries []wire.AuditEntry
 	for name, r := range records {
 		switch {
 		case r.State == "active" && r.Expires != nil && !now.Before(*r.Expires):
-			r.State, changed = "expired", true
-			h.appendAudit(account, wire.AuditEntry{Event: "expired", Name: name, Revision: r.Revision})
+			if next == nil {
+				next = maps.Clone(records)
+			}
+			expired := *r
+			expired.State = "expired"
+			next[name] = &expired
+			entries = append(entries, wire.AuditEntry{Event: "expired", Name: name, Revision: r.Revision})
 		case r.State == "revoked" && r.Revoked != nil && now.Sub(*r.Revoked) >= h.cfg.TombstoneRetention:
-			delete(records, name)
-			changed = true
-			h.appendAudit(account, wire.AuditEntry{Event: "retired", Name: name, Revision: r.Revision})
+			if next == nil {
+				next = maps.Clone(records)
+			}
+			delete(next, name)
+			entries = append(entries, wire.AuditEntry{Event: "retired", Name: name, Revision: r.Revision})
 		}
 	}
-	if changed {
-		h.report(h.save())
+	if next == nil {
+		return nil
 	}
+	h.state.Accounts[account] = next
+	if err := h.saveAudit(account, entries...); err != nil {
+		h.state.Accounts[account] = records
+		return err
+	}
+	return nil
+}
+
+// saveLost commits a missing backend item and the audit of the operation
+// that found it. The caller has already checked the current revision.
+func (h *Holder) saveLost(account string, r *record, entries ...wire.AuditEntry) error {
+	prior := r.State
+	r.State = wire.StateLost
+	lost := wire.AuditEntry{Event: "lost", Name: r.Name, Revision: r.Revision}
+	if err := h.saveAudit(account, append([]wire.AuditEntry{lost}, entries...)...); err != nil {
+		r.State = prior
+		return err
+	}
+	return nil
 }
 
 func subjectPtr(s wire.Subject) *wire.Subject { return &s }
@@ -420,7 +600,7 @@ func subjectPtr(s wire.Subject) *wire.Subject { return &s }
 // the receiving boundary bound; authorization happens before this call. The
 // secret slice is zeroed before Store returns.
 func (h *Holder) Store(caller wire.Subject, expected string, reg wire.Registration) wire.StoreResult {
-	return h.register(caller, expected, reg, false, nil, false)
+	return h.register(caller, expected, reg, false, nil, false, UnlockWait{})
 }
 
 // StoreLocalKey registers a local key the runtime minted, as kind
@@ -430,12 +610,30 @@ func (h *Holder) StoreLocalKey(caller wire.Subject, reg wire.Registration) wire.
 		defer clear(reg.Secret)
 		return wire.StoreResult{Outcome: wire.StoreOutcomeInvalid}
 	}
-	return h.register(caller, "", reg, true, nil, false)
+	return h.register(caller, "", reg, true, nil, false, UnlockWait{})
 }
 
-func (h *Holder) register(caller wire.Subject, expected string, reg wire.Registration, localKey bool, guard AuthorizationGuard, scoped bool) wire.StoreResult {
+// register runs one Store. When w allows it and the admitted write found the
+// store locked, it asks the OS to unlock outside the holder mutex and runs the
+// whole Store once more, admission included.
+func (h *Holder) register(caller wire.Subject, expected string, reg wire.Registration, localKey bool, guard AuthorizationGuard, scoped bool, w UnlockWait) wire.StoreResult {
 	defer clear(reg.Secret)
-	refuse := func(outcome wire.StoreOutcome) wire.StoreResult { return wire.StoreResult{Outcome: outcome} }
+	result, locked := h.registerOnce(caller, expected, reg, localKey, guard, scoped)
+	if !locked {
+		return result
+	}
+	if retry, _ := h.unlock(caller, w); retry {
+		result, _ = h.registerOnce(caller, expected, reg, localKey, guard, scoped)
+	}
+	return result
+}
+
+// registerOnce reports locked when an admitted, valid write failed on a
+// locked store.
+func (h *Holder) registerOnce(caller wire.Subject, expected string, reg wire.Registration, localKey bool, guard AuthorizationGuard, scoped bool) (result wire.StoreResult, locked bool) {
+	refuse := func(outcome wire.StoreOutcome) (wire.StoreResult, bool) {
+		return wire.StoreResult{Outcome: outcome}, false
+	}
 	if !validSubject(caller) || !ValidName(reg.Name) || len(expected) > 128 ||
 		!unique(reg.Scope.Targets, 1, 16, validHost) || !unique(reg.Scope.Consumers, 1, 8, ValidConsumer) {
 		return refuse(wire.StoreOutcomeInvalid)
@@ -462,7 +660,9 @@ func (h *Holder) register(caller wire.Subject, expected string, reg wire.Registr
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.sweep(caller.Account)
+	if h.sweep(caller.Account) != nil {
+		return refuse(wire.StoreOutcomeUnavailable)
+	}
 	if decision := runGuard(guard); decision != Authorized {
 		if decision == AuthorizationDenied {
 			return refuse(wire.StoreOutcomeForbidden)
@@ -474,7 +674,7 @@ func (h *Holder) register(caller wire.Subject, expected string, reg wire.Registr
 		if scoped && !savedSecret(existing) {
 			return refuse(wire.StoreOutcomeUnsupportedKind)
 		}
-		return wire.StoreResult{Outcome: wire.StoreOutcomeConflict, Revision: existing.Revision, Current: metadata(existing)}
+		return wire.StoreResult{Outcome: wire.StoreOutcomeConflict, Revision: existing.Revision, Current: metadata(existing)}, false
 	}
 	if expected != "" {
 		return refuse(wire.StoreOutcomeConflict)
@@ -488,8 +688,8 @@ func (h *Holder) register(caller wire.Subject, expected string, reg wire.Registr
 		return refuse(wire.StoreOutcomeUnavailable)
 	}
 	key := h.storeKey(caller.Account, reg.Name, revision)
-	if !h.write(backend, key, reg.Secret) {
-		return refuse(wire.StoreOutcomeUnavailable)
+	if err := h.write(backend, key, reg.Secret); err != nil {
+		return wire.StoreResult{Outcome: wire.StoreOutcomeUnavailable}, errors.Is(err, ErrLocked)
 	}
 	r := &record{Name: reg.Name, Kind: reg.Kind, Revision: revision, State: "active",
 		Scope:        wire.Scope{Targets: slices.Clone(reg.Scope.Targets), Consumers: slices.Clone(reg.Scope.Consumers)},
@@ -500,32 +700,31 @@ func (h *Holder) register(caller wire.Subject, expected string, reg wire.Registr
 	}
 	records[reg.Name] = r
 	h.forget(key)
-	if err := h.save(); err != nil {
+	if err := h.saveAudit(caller.Account, wire.AuditEntry{Event: "stored", Name: reg.Name, Revision: revision, Subject: subjectPtr(caller), Outcome: "stored"}); err != nil {
 		delete(records, reg.Name)
-		h.report(err)
 		h.reportBackend("store_cleanup_delete", backend.Delete(key))
 		return refuse(wire.StoreOutcomeUnavailable)
 	}
-	h.appendAudit(caller.Account, wire.AuditEntry{Event: "stored", Name: reg.Name, Revision: revision, Subject: subjectPtr(caller), Outcome: "stored"})
-	return wire.StoreResult{Outcome: wire.StoreOutcomeStored, Revision: revision, Current: metadata(r)}
+	return wire.StoreResult{Outcome: wire.StoreOutcomeStored, Revision: revision, Current: metadata(r)}, false
 }
 
 // write records key as garbage, then writes the item. A crash between the two
-// leaves a garbage key that the next Open removes.
-func (h *Holder) write(backend Backend, key string, secret []byte) bool {
+// leaves a garbage key that the next Open removes. A failed write returns its
+// error; callers read it only as unavailable or locked.
+func (h *Holder) write(backend Backend, key string, secret []byte) error {
 	h.state.Garbage = append(h.state.Garbage, key)
 	if err := h.save(); err != nil {
 		h.state.Garbage = h.state.Garbage[:len(h.state.Garbage)-1]
 		h.report(err)
-		return false
+		return err
 	}
 	if err := backend.Put(key, secret); err != nil {
 		h.reportBackend("put", err)
 		h.forget(key)
 		h.report(h.save())
-		return false
+		return err
 	}
-	return true
+	return nil
 }
 
 func (h *Holder) forget(key string) {
@@ -537,13 +736,36 @@ func (h *Holder) forget(key string) {
 // Rotate replaces the bytes and expiry of an existing record. The secret slice
 // is zeroed before Rotate returns.
 func (h *Holder) Rotate(caller wire.Subject, expected string, rotation wire.Rotation) wire.RotateResult {
-	return h.rotate(caller, expected, rotation, nil, false)
+	return h.rotate(caller, expected, rotation, nil, false, UnlockWait{})
 }
 
-func (h *Holder) rotate(caller wire.Subject, expected string, rotation wire.Rotation, guard AuthorizationGuard, scoped bool) wire.RotateResult {
+// rotate runs one Rotate and, as register does, runs it once more after an OS
+// unlock when w allows it and the admitted write found the store locked.
+func (h *Holder) rotate(caller wire.Subject, expected string, rotation wire.Rotation, guard AuthorizationGuard, scoped bool, w UnlockWait) wire.RotateResult {
+	defer clear(rotation.Secret)
+	result, locked, localKey := h.rotateOnce(caller, expected, rotation, guard, scoped)
+	if locked {
+		if retry, _ := h.unlock(caller, w); retry {
+			result, _, localKey = h.rotateOnce(caller, expected, rotation, guard, scoped)
+		}
+	}
+	// A rotated local key reaches the sessions it opened before Rotate
+	// returns (OnLocalKeyChange).
+	if localKey && result.Outcome == wire.RotateOutcomeRotated {
+		if err := h.localKeyChanged(); err != nil {
+			h.report(err)
+			return wire.RotateResult{Outcome: wire.RotateOutcomeUnavailable}
+		}
+	}
+	return result
+}
+
+// rotateOnce reports localKey when the record it rotated is a local key.
+func (h *Holder) rotateOnce(caller wire.Subject, expected string, rotation wire.Rotation, guard AuthorizationGuard, scoped bool) (result wire.RotateResult, locked, localKey bool) {
 	name, secret := rotation.Name, rotation.Secret
-	defer clear(secret)
-	refuse := func(outcome wire.RotateOutcome) wire.RotateResult { return wire.RotateResult{Outcome: outcome} }
+	refuse := func(outcome wire.RotateOutcome) (wire.RotateResult, bool, bool) {
+		return wire.RotateResult{Outcome: outcome}, false, false
+	}
 	due, ok := h.validExpiry(rotation.Expires)
 	if !validSubject(caller) || !ValidName(name) || expected == "" || len(expected) > 128 || !ok ||
 		len(secret) < 1 || len(secret) > MaxSecretBytes || !headerSafe(secret) {
@@ -558,7 +780,9 @@ func (h *Holder) rotate(caller wire.Subject, expected string, rotation wire.Rota
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.sweep(caller.Account)
+	if h.sweep(caller.Account) != nil {
+		return refuse(wire.RotateOutcomeUnavailable)
+	}
 	if decision := runGuard(guard); decision != Authorized {
 		if decision == AuthorizationDenied {
 			return refuse(wire.RotateOutcomeForbidden)
@@ -569,11 +793,14 @@ func (h *Holder) rotate(caller wire.Subject, expected string, rotation wire.Rota
 	if scoped && !savedSecret(r) {
 		return refuse(wire.RotateOutcomeForbidden)
 	}
-	if r == nil || r.State == "revoked" {
+	if r == nil || publicState(r) == wire.StateRevoked {
 		return refuse(wire.RotateOutcomeUnknown)
 	}
+	if wrapKeyRotation(r) {
+		return refuse(wire.RotateOutcomeInvalid)
+	}
 	if expected != r.Revision {
-		return wire.RotateResult{Outcome: wire.RotateOutcomeConflict, Revision: r.Revision, Current: metadata(r)}
+		return wire.RotateResult{Outcome: wire.RotateOutcomeConflict, Revision: r.Revision, Current: metadata(r)}, false, false
 	}
 	revision, err := h.nextRevision()
 	if err != nil {
@@ -581,8 +808,8 @@ func (h *Holder) rotate(caller wire.Subject, expected string, rotation wire.Rota
 		return refuse(wire.RotateOutcomeUnavailable)
 	}
 	key := h.storeKey(caller.Account, name, revision)
-	if !h.write(backend, key, secret) {
-		return refuse(wire.RotateOutcomeUnavailable)
+	if err := h.write(backend, key, secret); err != nil {
+		return wire.RotateResult{Outcome: wire.RotateOutcomeUnavailable}, errors.Is(err, ErrLocked), false
 	}
 	previous := *r
 	oldKey := r.Key
@@ -591,10 +818,9 @@ func (h *Holder) rotate(caller wire.Subject, expected string, rotation wire.Rota
 	if oldKey != "" {
 		h.state.Garbage = append(h.state.Garbage, oldKey)
 	}
-	if err := h.save(); err != nil {
+	if err := h.saveAudit(caller.Account, wire.AuditEntry{Event: "rotated", Name: name, Revision: revision, Subject: subjectPtr(caller), Outcome: "rotated"}); err != nil {
 		*r = previous
 		h.forget(oldKey)
-		h.report(err)
 		h.reportBackend("rotate_cleanup_delete", backend.Delete(key))
 		return refuse(wire.RotateOutcomeUnavailable)
 	}
@@ -606,58 +832,132 @@ func (h *Holder) rotate(caller wire.Subject, expected string, rotation wire.Rota
 			h.reportBackend("rotate_delete", err)
 		}
 	}
-	h.appendAudit(caller.Account, wire.AuditEntry{Event: "rotated", Name: name, Revision: revision, Subject: subjectPtr(caller), Outcome: "rotated"})
-	return wire.RotateResult{Outcome: wire.RotateOutcomeRotated, Revision: revision, Current: metadata(r)}
+	return wire.RotateResult{Outcome: wire.RotateOutcomeRotated, Revision: revision, Current: metadata(r)}, false, r.Kind == KindLocalKey
 }
 
-// Revoke destroys the bytes and keeps a tombstone.
+// Revoke destroys the bytes and keeps a tombstone. A revoked local key
+// reaches the functions OnLocalKeyChange added before Revoke returns.
 func (h *Holder) Revoke(caller wire.Subject, expected, name string) wire.RevokeResult {
 	return h.revoke(caller, expected, name, nil, false)
 }
 
 func (h *Holder) revoke(caller wire.Subject, expected, name string, guard AuthorizationGuard, scoped bool) wire.RevokeResult {
+	result, localKey := h.revokeOnce(caller, expected, name, guard, scoped)
+	// A local key that reads revoking verifies no more, even when its bytes
+	// could not go yet: its sessions are checked again either way.
+	if localKey {
+		if err := h.localKeyChanged(); err != nil {
+			h.report(err)
+			return wire.RevokeResult{Outcome: wire.RevokeOutcomeUnavailable}
+		}
+	}
+	return result
+}
+
+// revokeOnce reports localKey when the record it moved to revoking is a
+// local key.
+func (h *Holder) revokeOnce(caller wire.Subject, expected, name string, guard AuthorizationGuard, scoped bool) (wire.RevokeResult, bool) {
+	result := func(r wire.RevokeResult) (wire.RevokeResult, bool) { return r, false }
 	if !validSubject(caller) || !ValidName(name) || expected == "" || len(expected) > 128 {
-		return wire.RevokeResult{Outcome: wire.RevokeOutcomeInvalid}
+		return result(wire.RevokeResult{Outcome: wire.RevokeOutcomeInvalid})
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.sweep(caller.Account)
+	if h.sweep(caller.Account) != nil {
+		return result(wire.RevokeResult{Outcome: wire.RevokeOutcomeUnavailable})
+	}
 	if decision := runGuard(guard); decision != Authorized {
 		if decision == AuthorizationDenied {
-			return wire.RevokeResult{Outcome: wire.RevokeOutcomeForbidden}
+			return result(wire.RevokeResult{Outcome: wire.RevokeOutcomeForbidden})
 		}
-		return wire.RevokeResult{Outcome: wire.RevokeOutcomeUnavailable}
+		return result(wire.RevokeResult{Outcome: wire.RevokeOutcomeUnavailable})
 	}
 	r := h.state.Accounts[caller.Account][name]
 	if scoped && !savedSecret(r) {
-		return wire.RevokeResult{Outcome: wire.RevokeOutcomeForbidden}
+		return result(wire.RevokeResult{Outcome: wire.RevokeOutcomeForbidden})
 	}
 	if r == nil || r.State == "revoked" {
-		return wire.RevokeResult{Outcome: wire.RevokeOutcomeUnknown}
+		return result(wire.RevokeResult{Outcome: wire.RevokeOutcomeUnknown})
 	}
 	if expected != r.Revision {
-		return wire.RevokeResult{Outcome: wire.RevokeOutcomeConflict, Revision: r.Revision}
+		return result(wire.RevokeResult{Outcome: wire.RevokeOutcomeConflict, Revision: r.Revision})
 	}
+	if r.Key != "" && h.cfg.Backend == nil {
+		return result(wire.RevokeResult{Outcome: wire.RevokeOutcomeUnavailable})
+	}
+	// The record reads revoking on disk before its bytes go. A failure past
+	// this point leaves a revoke that a later Revoke or the next Open
+	// completes.
+	if r.State != stateRevoking {
+		previous := *r
+		r.State = stateRevoking
+		if err := h.save(); err != nil {
+			*r = previous
+			h.report(err)
+			return result(wire.RevokeResult{Outcome: wire.RevokeOutcomeUnavailable})
+		}
+	}
+	// From here the key verifies no more, whether or not its bytes go now.
+	localKey := r.Kind == KindLocalKey
+	if err := h.completeRevoke(caller.Account, r, subjectPtr(caller)); err != nil {
+		return wire.RevokeResult{Outcome: wire.RevokeOutcomeUnavailable}, localKey
+	}
+	return wire.RevokeResult{Outcome: wire.RevokeOutcomeRevoked, Revision: r.Revision}, localKey
+}
+
+// stateRevoking is the state file's word for a revoke whose bytes may still
+// be held. It reads revoked outward (publicState): its secret is never handed
+// out, and Revoke or the next Open deletes the bytes and saves revoked.
+const stateRevoking wire.State = "revoking"
+
+// revokingStateVersion is the state file's version while a record is
+// revoking (Holder.save).
+const revokingStateVersion = 2
+
+// publicState is the record's state as the contract names it.
+func publicState(r *record) wire.State {
+	if r.State == stateRevoking {
+		return wire.StateRevoked
+	}
+	return r.State
+}
+
+// completeRevoke deletes a revoking record's bytes and saves it revoked. Bytes
+// the store no longer holds are already deleted. A failure is reported and
+// returned, and the record stays revoking. Callers hold h.mu.
+func (h *Holder) completeRevoke(account string, r *record, subject *wire.Subject) error {
 	if r.Key != "" {
-		backend := h.cfg.Backend
-		if backend == nil {
-			return wire.RevokeResult{Outcome: wire.RevokeOutcomeUnavailable}
+		if h.cfg.Backend == nil {
+			return ErrUnavailable
 		}
-		if err := backend.Delete(r.Key); err != nil {
+		if err := h.cfg.Backend.Delete(r.Key); err != nil && !errors.Is(err, ErrNotFound) {
 			h.reportBackend("revoke_delete", err)
-			return wire.RevokeResult{Outcome: wire.RevokeOutcomeUnavailable}
+			return err
 		}
+		h.forget(r.Key)
 	}
 	now := h.cfg.Now().UTC()
-	previous := *r
-	r.State, r.Revoked, r.Key = "revoked", &now, ""
-	if err := h.save(); err != nil {
-		// The bytes are gone; keep the tombstone in memory and report the state failure.
-		h.report(err)
-		_ = previous
+	pending := *r
+	pending.Key = ""
+	r.State, r.Revoked, r.Key = wire.StateRevoked, &now, ""
+	if err := h.saveAudit(account, wire.AuditEntry{Event: "revoked", Name: r.Name, Revision: r.Revision, Subject: subject, Outcome: "revoked"}); err != nil {
+		// The bytes are gone; the record stays revoking until a save lands.
+		*r = pending
+		return err
 	}
-	h.appendAudit(caller.Account, wire.AuditEntry{Event: "revoked", Name: name, Revision: r.Revision, Subject: subjectPtr(caller), Outcome: "revoked"})
-	return wire.RevokeResult{Outcome: wire.RevokeOutcomeRevoked, Revision: r.Revision}
+	return nil
+}
+
+// completeRevokes finishes every revoke that a failure or a stop left
+// revoking. Callers hold h.mu.
+func (h *Holder) completeRevokes() {
+	for account, records := range h.state.Accounts {
+		for _, r := range records {
+			if r.State == stateRevoking {
+				_ = h.completeRevoke(account, r, nil)
+			}
+		}
+	}
 }
 
 func accountTag(account string) string {
@@ -702,7 +1002,9 @@ func (h *Holder) ListAuthorized(account, cursor string, limit int64, guard Autho
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.sweep(account)
+	if h.sweep(account) != nil {
+		return refuse(wire.PageOutcomeUnavailable)
+	}
 	if decision := runGuard(guard); decision != Authorized {
 		if decision == AuthorizationDenied {
 			return refuse(wire.PageOutcomeForbidden)
@@ -752,40 +1054,43 @@ func (h *Holder) AuditAuthorized(account, cursor string, maxEntries int64, guard
 		if err != nil || n < 0 {
 			return refuse(wire.PageOutcomeInvalid)
 		}
-		if !envelope.Bound(h.epoch, accountTag(account)) {
+		if !envelope.Bound(h.state.AuditEpoch, accountTag(account)) {
 			return refuse(wire.PageOutcomeGap)
 		}
 		after = n
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.sweep(account)
+	if h.sweep(account) != nil {
+		return refuse(wire.PageOutcomeUnavailable)
+	}
 	if decision := runGuard(guard); decision != Authorized {
 		if decision == AuthorizationDenied {
 			return refuse(wire.PageOutcomeForbidden)
 		}
 		return refuse(wire.PageOutcomeUnavailable)
 	}
-	j := h.audit[account]
+	j := h.state.Audit[account]
 	if j == nil {
-		j = &journal{next: 1}
-		h.audit[account] = j
+		j = &journal{Next: 1}
 	}
 	cutoff := h.cfg.Now().Add(-h.cfg.AuditRetention)
-	drop := 0
-	for drop < len(j.times) && j.times[drop].Before(cutoff) {
-		drop++
+	if drop := j.auditDrop(cutoff, h.cfg.AuditCapacity); drop > 0 {
+		next := &journal{Next: j.Next, Entries: slices.Clone(j.Entries[drop:]), Times: slices.Clone(j.Times[drop:])}
+		if h.saveJournal(account, next) != nil {
+			return refuse(wire.PageOutcomeUnavailable)
+		}
+		j = next
 	}
-	j.entries, j.times = slices.Delete(j.entries, 0, drop), slices.Delete(j.times, 0, drop)
-	oldest := j.next
-	if len(j.entries) > 0 {
-		oldest = j.entries[0].Sequence
+	oldest := j.Next
+	if len(j.Entries) > 0 {
+		oldest = j.Entries[0].Sequence
 	}
-	if after >= j.next || (cursor != "" && after < oldest-1) {
+	if after >= j.Next || (cursor != "" && after < oldest-1) {
 		return refuse(wire.PageOutcomeGap)
 	}
 	page := wire.AuditPage{Outcome: wire.PageOutcomePage, Entries: []wire.AuditEntry{}, Next: cursor, AtEnd: true}
-	for _, entry := range j.entries {
+	for _, entry := range j.Entries {
 		if entry.Sequence <= after {
 			continue
 		}
@@ -799,9 +1104,9 @@ func (h *Holder) AuditAuthorized(account, cursor string, maxEntries int64, guard
 		page.Entries = append(page.Entries, entry)
 	}
 	if n := len(page.Entries); n > 0 {
-		page.Next = (cursorcodec.Codec{Separator: ".", Scoped: true}).Encode(cursorcodec.Envelope{Epoch: h.epoch, Scope: accountTag(account), Payload: strconv.FormatInt(page.Entries[n-1].Sequence, 10)})
+		page.Next = (cursorcodec.Codec{Separator: ".", Scoped: true}).Encode(cursorcodec.Envelope{Epoch: h.state.AuditEpoch, Scope: accountTag(account), Payload: strconv.FormatInt(page.Entries[n-1].Sequence, 10)})
 	} else if cursor == "" {
-		page.Next = (cursorcodec.Codec{Separator: ".", Scoped: true}).Encode(cursorcodec.Envelope{Epoch: h.epoch, Scope: accountTag(account), Payload: strconv.FormatInt(oldest-1, 10)})
+		page.Next = (cursorcodec.Codec{Separator: ".", Scoped: true}).Encode(cursorcodec.Envelope{Epoch: h.state.AuditEpoch, Scope: accountTag(account), Payload: strconv.FormatInt(oldest-1, 10)})
 	}
 	return page
 }
@@ -815,14 +1120,17 @@ func (h *Holder) VerifyLocalKey(account, name string, presented []byte) string {
 		return "unknown"
 	}
 	h.mu.Lock()
-	h.sweep(account)
+	if h.sweep(account) != nil {
+		h.mu.Unlock()
+		return "unavailable"
+	}
 	r := h.state.Accounts[account][name]
 	switch {
 	case r == nil || r.Kind != KindLocalKey:
 		h.mu.Unlock()
 		return "unknown"
 	case r.State != "active":
-		state := string(r.State)
+		state := string(publicState(r))
 		h.mu.Unlock()
 		return state
 	}
@@ -835,12 +1143,20 @@ func (h *Holder) VerifyLocalKey(account, name string, presented []byte) string {
 	defer clear(held)
 	if errors.Is(err, ErrNotFound) {
 		h.mu.Lock()
+		found := false
 		if r := h.state.Accounts[account][name]; r != nil && r.Revision == revision && r.State == "active" {
-			r.State = "lost"
-			h.report(h.save())
-			h.appendAudit(account, wire.AuditEntry{Event: "lost", Name: name, Revision: revision})
+			if err := h.saveLost(account, r); err != nil {
+				h.mu.Unlock()
+				return "unavailable"
+			}
+			found = true
 		}
 		h.mu.Unlock()
+		// The key's loss reaches the sessions it opened. The read may run
+		// inside one of their checks, so the call runs on its own.
+		if found {
+			go func() { h.report(h.localKeyChanged()) }()
+		}
 		return "lost"
 	}
 	if err != nil {
@@ -855,7 +1171,7 @@ func (h *Holder) VerifyLocalKey(account, name string, presented []byte) string {
 
 // Check evaluates a use without reading the secret.
 func (h *Holder) Check(ctx context.Context, use wire.Use, decide Decider) wire.CheckResult {
-	outcome, revision, _ := h.evaluate(ctx, use, decide, false, nil, false, nil)
+	outcome, revision, _ := h.evaluate(ctx, use, decide, false, nil, false, nil, true)
 	return wire.CheckResult{Outcome: outcome, Revision: revision}
 }
 
@@ -874,18 +1190,41 @@ func (h *Holder) RecordCancel(use wire.Use) {
 	if r := h.state.Accounts[use.Subject.Account][use.Name]; r != nil {
 		revision = r.Revision
 	}
-	h.appendAudit(use.Subject.Account, wire.AuditEntry{Event: "cancel", Name: use.Name, Revision: revision, Subject: subjectPtr(use.Subject), Consumer: use.Consumer, Target: use.Target, Outcome: "cancel"})
+	_ = h.saveAudit(use.Subject.Account, wire.AuditEntry{Event: "cancel", Name: use.Name, Revision: revision, Subject: subjectPtr(use.Subject), Consumer: use.Consumer, Target: use.Target, Outcome: "cancel"})
+}
+
+// RecordCancelAtRevision records a cancel attempt for an earlier credential
+// use while its exact revision is still eligible. The entry records the
+// holder's check. Delivery and the upstream outcome are separate.
+func (h *Holder) RecordCancelAtRevision(ctx context.Context, use wire.Use, revision string) bool {
+	if revision == "" || !validUse(use) {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	r := h.state.Accounts[use.Subject.Account][use.Name]
+	if r == nil || r.Revision != revision || r.Key == "" || useEligibility(r, use, false) != 0 {
+		return false
+	}
+	if r.Expires != nil && !h.cfg.Now().Before(*r.Expires) {
+		return false
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	return h.saveAudit(use.Subject.Account, wire.AuditEntry{Event: "cancel", Name: use.Name, Revision: revision, Subject: subjectPtr(use.Subject), Consumer: use.Consumer, Target: use.Target, Outcome: "cancel"}) == nil
 }
 
 // Apply evaluates a use and returns the headers for one request.
 func (h *Holder) Apply(ctx context.Context, use wire.Use, decide Decider) wire.ApplyResult {
-	outcome, revision, headers := h.evaluate(ctx, use, decide, true, nil, false, nil)
+	outcome, revision, headers := h.evaluate(ctx, use, decide, true, nil, false, nil, false)
 	return wire.ApplyResult{Outcome: outcome, Revision: revision, Headers: headers}
 }
 
 func matchesTarget(scope []string, target string) bool {
+	target = strings.ToLower(strings.TrimSuffix(target, "."))
 	for _, host := range scope {
-		if target == host || strings.HasSuffix(target, "."+host) {
+		if target == strings.ToLower(strings.TrimSuffix(host, ".")) {
 			return true
 		}
 	}
@@ -901,9 +1240,12 @@ func useEligibility(r *record, use wire.Use, scoped bool) wire.ApplyOutcome {
 	switch {
 	case r == nil:
 		return wire.ApplyOutcomeUnknown
-	case r.State == "revoked" || r.State == "expired" || r.State == "lost":
-		outcome, _ := wire.ParseApplyOutcome(string(r.State))
-		return outcome
+	case r.State != wire.StateActive:
+		// Only an active record is used; any other state word refuses.
+		if outcome, ok := wire.ParseApplyOutcome(string(publicState(r))); ok {
+			return outcome
+		}
+		return wire.ApplyOutcomeUnavailable
 	case !slices.Contains(SupportedKinds, r.Kind):
 		return wire.ApplyOutcomeUnsupportedKind
 	case use.Challenge != "":
@@ -925,10 +1267,12 @@ func useRevision(r *record, scoped bool) string {
 
 func validUse(use wire.Use) bool {
 	// Internal receiving hosts may apply for an admitted canonical remote
-	// program. Manager and reader actors retain validSubject's native proof.
+	// program, or for one OA box, a boxed job's bound subject (RIGHTS-B1).
+	// Manager and reader actors retain validSubject's native proof.
 	subject := use.Subject
 	valid := validSubject(subject) || (subject.Account != "" && len(subject.Account) <= 128 &&
-		!strings.ContainsAny(subject.Account+subject.Program, "\x00\r\n") && remote.ValidSubjectProgram(subject.Program))
+		!strings.ContainsAny(subject.Account+subject.Program, "\x00\r\n") &&
+		(remote.ValidSubjectProgram(subject.Program) || identity.ValidOneBoxSubject(subject.Program)))
 	return valid && ValidConsumer(use.Consumer) && ValidName(use.Name) && validHost(use.Target) && len(use.Challenge) <= 4096
 }
 
@@ -942,7 +1286,7 @@ func useAuthorizationDetail(v Authorization, decision AuthorizationOutcome) stri
 	switch decision {
 	case AuthorizationDenied:
 		outcome, _ := rightsclient.ParseDecisionOutcome(v.RightsOutcome)
-		if outcome != rightsclient.DecisionOutcomePermitted && rightsclient.Evaluated(outcome) {
+		if outcome != rightsclient.DecisionOutcomePermitted && enforce.Evaluated(outcome) {
 			return v.RightsOutcome
 		}
 	case AuthorizationUnavailable:
@@ -954,7 +1298,7 @@ func useAuthorizationDetail(v Authorization, decision AuthorizationOutcome) stri
 	return ""
 }
 
-func (h *Holder) evaluate(ctx context.Context, use wire.Use, decide Decider, read bool, guard AuthorizationGuard, scoped bool, evidence *Authorization) (wire.ApplyOutcome, string, map[string]string) {
+func (h *Holder) evaluate(ctx context.Context, use wire.Use, decide Decider, read bool, guard AuthorizationGuard, scoped bool, evidence *Authorization, checkCurrentBinding bool) (wire.ApplyOutcome, string, map[string]string) {
 	event := "checked"
 	if read {
 		event = "applied"
@@ -964,7 +1308,7 @@ func (h *Holder) evaluate(ctx context.Context, use wire.Use, decide Decider, rea
 	}
 	h.mu.Lock()
 	account := use.Subject.Account
-	finish := func(outcome wire.ApplyOutcome, revision, detail string) {
+	auditEntry := func(outcome wire.ApplyOutcome, revision, detail string) wire.AuditEntry {
 		if detail == "" {
 			detail = outcome.String()
 		}
@@ -972,7 +1316,13 @@ func (h *Holder) evaluate(ctx context.Context, use wire.Use, decide Decider, rea
 		if outcome != wire.ApplyOutcomeApplied {
 			word = "refused"
 		}
-		h.appendAudit(account, wire.AuditEntry{Event: word, Name: use.Name, Revision: revision, Subject: subjectPtr(use.Subject), Consumer: use.Consumer, Target: use.Target, Outcome: detail})
+		return wire.AuditEntry{Event: word, Name: use.Name, Revision: revision, Subject: subjectPtr(use.Subject), Consumer: use.Consumer, Target: use.Target, Outcome: detail}
+	}
+	finish := func(outcome wire.ApplyOutcome, revision, detail string) (wire.ApplyOutcome, string, map[string]string) {
+		if h.saveAudit(account, auditEntry(outcome, revision, detail)) != nil {
+			return wire.ApplyOutcomeUnavailable, "", nil
+		}
+		return outcome, revision, nil
 	}
 	checkGuard := func() (AuthorizationOutcome, string) {
 		// Each invocation must replace its own per-call evidence. Clear first so
@@ -987,22 +1337,24 @@ func (h *Holder) evaluate(ctx context.Context, use wire.Use, decide Decider, rea
 		}
 		return decision, useAuthorizationDetail(current, decision)
 	}
-	h.sweep(account)
+	if h.sweep(account) != nil {
+		h.mu.Unlock()
+		return wire.ApplyOutcomeUnavailable, "", nil
+	}
 	if decision, detail := checkGuard(); decision != Authorized {
 		outcome := wire.ApplyOutcomeUnavailable
 		if decision == AuthorizationDenied {
 			outcome = wire.ApplyOutcomeNotPermitted
 		}
-		finish(outcome, "", detail)
+		result, revision, headers := finish(outcome, "", detail)
 		h.mu.Unlock()
-		return outcome, "", nil
+		return result, revision, headers
 	}
 	r := h.state.Accounts[account][use.Name]
 	if outcome := useEligibility(r, use, scoped); outcome != 0 {
-		revision := useRevision(r, scoped)
-		finish(outcome, revision, "")
+		result, revision, headers := finish(outcome, useRevision(r, scoped), "")
 		h.mu.Unlock()
-		return outcome, revision, nil
+		return result, revision, headers
 	}
 	h.mu.Unlock()
 	word := "unavailable"
@@ -1016,72 +1368,80 @@ func (h *Holder) evaluate(ctx context.Context, use wire.Use, decide Decider, rea
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.sweep(account)
+	if h.sweep(account) != nil {
+		return wire.ApplyOutcomeUnavailable, "", nil
+	}
 	if decision, detail := checkGuard(); decision != Authorized {
 		outcome := wire.ApplyOutcomeUnavailable
 		if decision == AuthorizationDenied {
 			outcome = wire.ApplyOutcomeNotPermitted
 		}
-		finish(outcome, "", detail)
-		return outcome, "", nil
+		return finish(outcome, "", detail)
 	}
 	r = h.state.Accounts[account][use.Name]
 	if r == nil {
-		finish(wire.ApplyOutcomeUnknown, "", "")
-		return wire.ApplyOutcomeUnknown, "", nil
+		return finish(wire.ApplyOutcomeUnknown, "", "")
+	}
+	if checkCurrentBinding {
+		// Internal no-secret eligibility is useful even when the exact Rights
+		// result lacks a permit. The live record may have retired during Decide.
+		if outcome := useEligibility(r, use, scoped); outcome != 0 {
+			return finish(outcome, useRevision(r, scoped), "")
+		}
+		if ctx.Err() != nil || h.cfg.Backend == nil || r.Key == "" {
+			return finish(wire.ApplyOutcomeUnavailable, "", "")
+		}
 	}
 	outcome, _ := rightsclient.ParseDecisionOutcome(word)
 	switch {
 	case outcome == rightsclient.DecisionOutcomePermitted:
-	case rightsclient.Evaluated(outcome):
-		finish(wire.ApplyOutcomeNotPermitted, r.Revision, word)
-		return wire.ApplyOutcomeNotPermitted, r.Revision, nil
+	case enforce.Evaluated(outcome):
+		return finish(wire.ApplyOutcomeNotPermitted, r.Revision, word)
 	default:
-		finish(wire.ApplyOutcomeUnavailable, r.Revision, "rights:"+word)
-		return wire.ApplyOutcomeUnavailable, r.Revision, nil
+		return finish(wire.ApplyOutcomeUnavailable, r.Revision, "rights:"+word)
 	}
 	if outcome := useEligibility(r, use, scoped); outcome != 0 {
-		revision := useRevision(r, scoped)
-		finish(outcome, revision, "")
-		return outcome, revision, nil
+		return finish(outcome, useRevision(r, scoped), "")
 	}
 	if !read {
-		finish(wire.ApplyOutcomeApplied, r.Revision, "")
-		return wire.ApplyOutcomeApplied, r.Revision, nil
+		return finish(wire.ApplyOutcomeApplied, r.Revision, "")
 	}
 	backend := h.cfg.Backend
 	if backend == nil || r.Key == "" {
-		finish(wire.ApplyOutcomeUnavailable, r.Revision, "")
-		return wire.ApplyOutcomeUnavailable, r.Revision, nil
+		return finish(wire.ApplyOutcomeUnavailable, r.Revision, "")
 	}
-	secret, err := backend.Get(r.Key)
+	secret, err := backendGet(ctx, backend, r.Key)
 	defer clear(secret)
 	if decision, detail := checkGuard(); decision != Authorized {
 		outcome := wire.ApplyOutcomeUnavailable
 		if decision == AuthorizationDenied {
 			outcome = wire.ApplyOutcomeNotPermitted
 		}
-		finish(outcome, "", detail)
-		return outcome, "", nil
+		return finish(outcome, "", detail)
 	}
-	h.sweep(account)
+	if h.sweep(account) != nil {
+		return wire.ApplyOutcomeUnavailable, "", nil
+	}
 	r = h.state.Accounts[account][use.Name]
 	if outcome := useEligibility(r, use, scoped); outcome != 0 {
-		revision := useRevision(r, scoped)
-		finish(outcome, revision, "")
-		return outcome, revision, nil
+		return finish(outcome, useRevision(r, scoped), "")
 	}
 	if errors.Is(err, ErrNotFound) {
-		r.State = "lost"
-		h.report(h.save())
-		h.appendAudit(account, wire.AuditEntry{Event: "lost", Name: use.Name, Revision: r.Revision})
-		finish(wire.ApplyOutcomeLost, r.Revision, "")
+		if h.saveLost(account, r, auditEntry(wire.ApplyOutcomeLost, r.Revision, "")) != nil {
+			return wire.ApplyOutcomeUnavailable, "", nil
+		}
 		return wire.ApplyOutcomeLost, r.Revision, nil
 	}
 	if err != nil {
 		h.reportBackend("apply_get", err)
-		finish(wire.ApplyOutcomeUnavailable, r.Revision, "")
-		return wire.ApplyOutcomeUnavailable, r.Revision, nil
+		return finish(wire.ApplyOutcomeUnavailable, r.Revision, "")
+	}
+	prior := r.LastApplied
+	now := h.cfg.Now().UTC()
+	r.LastApplied = &now
+	if h.saveAudit(account, auditEntry(wire.ApplyOutcomeApplied, r.Revision, "")) != nil {
+		r.LastApplied = prior
+		return wire.ApplyOutcomeUnavailable, "", nil
 	}
 	headers := map[string]string{}
 	if r.Kind == "bearer" {
@@ -1089,8 +1449,5 @@ func (h *Holder) evaluate(ctx context.Context, use wire.Use, decide Decider, rea
 	} else {
 		headers[r.Header] = string(secret)
 	}
-	now := h.cfg.Now().UTC()
-	r.LastApplied = &now
-	finish(wire.ApplyOutcomeApplied, r.Revision, "")
 	return wire.ApplyOutcomeApplied, r.Revision, headers
 }

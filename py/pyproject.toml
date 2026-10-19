@@ -7,6 +7,7 @@ name = "abstraction-credentials-protocol"
 version = "0.0.0"
 description = "Generated OpenAbstractions credentials holder and applier protocol types and service clients"
 requires-python = ">=3.10"
+dependencies = ["abstraction-rights==0.0.0"]
 
 [tool.setuptools.packages.find]
 where = ["."]

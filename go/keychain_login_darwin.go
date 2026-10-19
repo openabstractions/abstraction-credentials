@@ -120,18 +120,70 @@ static OSStatus oa_login_delete(SecKeychainRef keychain, const char *key) {
 
 static void oa_login_release(SecKeychainRef keychain) { CFRelease(keychain); }
 static OSStatus oa_login_disable_ui(void) { return SecKeychainSetUserInteractionAllowed(false); }
+
+// oa_login_unlock shows the system's own unlock prompt for keychain and
+// returns once the person answers. A receiver that disabled Security UI allows
+// it for the prompt alone and disables it again before returning.
+static OSStatus oa_login_unlock(SecKeychainRef keychain) {
+    Boolean allowed = false;
+    OSStatus st = SecKeychainGetUserInteractionAllowed(&allowed);
+    if (st != errSecSuccess) return st;
+    if (!allowed) {
+        st = SecKeychainSetUserInteractionAllowed(true);
+        if (st != errSecSuccess) return st;
+    }
+    st = SecKeychainUnlock(keychain, 0, NULL, false);
+    if (!allowed) {
+        OSStatus restored = SecKeychainSetUserInteractionAllowed(false);
+        if (restored != errSecSuccess && st == errSecSuccess) st = restored;
+    }
+    if (st != errSecSuccess) return st;
+    return oa_login_ready(keychain);
+}
 */
 import "C"
 
 import (
+	"context"
 	"fmt"
 	"runtime"
 	"strings"
+	"sync"
 	"unicode/utf8"
 	"unsafe"
 )
 
-type loginKeychain struct{ keychain C.SecKeychainRef }
+// loginKeychainUI and loginKeychainGate are shared by every login-Keychain
+// backend of the process, as the Security UI setting is.
+var (
+	loginKeychainUI   sync.RWMutex
+	loginKeychainGate unlockGate
+)
+
+// loginKeychain runs every item call through unlock.enter, so no item call
+// runs while the unlock prompt allows Security UI.
+type loginKeychain struct {
+	keychain C.SecKeychainRef
+	unlock   *keychainUnlock
+}
+
+// Unlock shows the system's unlock prompt for a locked Keychain (Unlocker).
+func (b *loginKeychain) Unlock(ctx context.Context, program string) error {
+	defer runtime.KeepAlive(b)
+	return b.unlock.Unlock(ctx, program)
+}
+
+// unlockState reports program's lockedState without asking for a prompt.
+func (b *loginKeychain) unlockState(program string) lockedState {
+	defer runtime.KeepAlive(b)
+	return b.unlock.unlockState(program)
+}
+
+// Locked reports whether the login Keychain is locked now (LockReporter).
+func (b *loginKeychain) Locked() bool {
+	defer runtime.KeepAlive(b)
+	return b.unlock.locked()
+}
 
 // NewLoginKeychain pins the current account's default file-based Keychain.
 // A locked store stays configured and its operations return ErrUnavailable.
@@ -150,7 +202,14 @@ func retainLoginKeychain(keychain C.SecKeychainRef) (Backend, error) {
 	if keychain == 0 {
 		return nil, fmt.Errorf("%w: no default user Keychain", ErrUnavailable)
 	}
-	b := &loginKeychain{keychain: keychain}
+	// The closures hold the native reference, not b, so the finalizer still
+	// runs; every caller keeps b alive across the call.
+	b := &loginKeychain{keychain: keychain, unlock: &keychainUnlock{
+		native: &loginKeychainUI,
+		gate:   &loginKeychainGate,
+		status: func() int32 { return int32(C.oa_login_ready(keychain)) },
+		prompt: func() int32 { return int32(C.oa_login_unlock(keychain)) },
+	}}
 	runtime.SetFinalizer(b, func(b *loginKeychain) { C.oa_login_release(b.keychain) })
 	return b, nil
 }
@@ -238,11 +297,16 @@ func (b *loginKeychain) Put(key string, secret []byte) error {
 	if len(secret) < 1 || len(secret) > MaxSecretBytes {
 		return fmt.Errorf("%w: secret outside Keychain bound", ErrUnavailable)
 	}
+	leave, err := b.unlock.enter()
+	if err != nil {
+		return err
+	}
+	defer leave()
 	ckey := C.CString(key)
 	defer C.free(unsafe.Pointer(ckey))
 	defer runtime.KeepAlive(b)
 	if st := C.oa_login_put(b.keychain, ckey, (*C.uchar)(unsafe.Pointer(&secret[0])), C.long(len(secret))); st != C.errSecSuccess {
-		return keychainStatus("SecItemUpdate/Add", st)
+		return keychainLockedStatus("SecItemUpdate/Add", int32(st))
 	}
 	return nil
 }
@@ -251,6 +315,11 @@ func (b *loginKeychain) Get(key string) ([]byte, error) {
 	if err := loginKeychainKey(key); err != nil {
 		return nil, err
 	}
+	leave, err := b.unlock.enter()
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	ckey := C.CString(key)
 	defer C.free(unsafe.Pointer(ckey))
 	defer runtime.KeepAlive(b)
@@ -261,7 +330,7 @@ func (b *loginKeychain) Get(key string) ([]byte, error) {
 		return nil, ErrNotFound
 	}
 	if st != C.errSecSuccess {
-		return nil, keychainStatus("SecItemCopyMatching", st)
+		return nil, keychainLockedStatus("SecItemCopyMatching", int32(st))
 	}
 	defer C.free(unsafe.Pointer(out))
 	blob := unsafe.Slice((*byte)(unsafe.Pointer(out)), int(length))
@@ -274,11 +343,16 @@ func (b *loginKeychain) Delete(key string) error {
 	if err := loginKeychainKey(key); err != nil {
 		return err
 	}
+	leave, err := b.unlock.enter()
+	if err != nil {
+		return err
+	}
+	defer leave()
 	ckey := C.CString(key)
 	defer C.free(unsafe.Pointer(ckey))
 	defer runtime.KeepAlive(b)
 	if st := C.oa_login_delete(b.keychain, ckey); st != C.errSecSuccess && st != C.errSecItemNotFound {
-		return keychainStatus("SecItemDelete", st)
+		return keychainLockedStatus("SecItemDelete", int32(st))
 	}
 	return nil
 }

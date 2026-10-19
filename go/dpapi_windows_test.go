@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,60 +88,66 @@ func TestDPAPIFileStore(t *testing.T) {
 	}
 }
 
-func TestDPAPIFileStoreReplaceWithHeldReader(t *testing.T) {
-	for _, releaseReader := range []bool{true, false} {
-		name := "persistent"
-		if releaseReader {
-			name = "released"
-		}
-		t.Run(name, func(t *testing.T) {
-			backend, dir := dpapiStore(t)
-			b := backend.(dpapiFile)
-			const key = "test/dpapi/replacement"
-			const prior = "prior synthetic value"
-			const replacement = "new synthetic value"
-			if err := b.Put(key, []byte(prior)); err != nil {
-				t.Fatal(err)
-			}
-			release := holdStateWithoutDeleteShare(t, b.path(key))
-			want := prior
-			if releaseReader {
-				result := make(chan error, 1)
-				go func() { result <- b.Put(key, []byte(replacement)) }()
-				// Observe the real Put's stage while the prior item is held.
-				deadline := time.Now().Add(2 * time.Second)
-				for len(itemFiles(t, dir)) == 1 && time.Now().Before(deadline) {
-					select {
-					case err := <-result:
-						t.Fatalf("Put returned before its destination reader released: %v", err)
-					case <-time.After(5 * time.Millisecond):
-					}
-				}
-				staged := len(itemFiles(t, dir)) == 2
-				time.Sleep(100 * time.Millisecond)
-				release()
-				if err := <-result; !staged || err != nil {
-					t.Fatalf("replacement after releasing reader: staged=%t, err=%v", staged, err)
-				}
-				want = replacement
-			} else {
-				started := time.Now()
-				if err := b.Put(key, []byte(replacement)); !errors.Is(err, ErrUnavailable) {
-					t.Fatalf("persistently held replacement: %v", err)
-				}
-				if elapsed := time.Since(started); elapsed < 500*time.Millisecond {
-					t.Fatalf("replacement returned before the retry budget: %v", elapsed)
-				}
-			}
-			got, err := b.Get(key)
-			defer clear(got)
-			if err != nil || string(got) != want {
-				t.Fatalf("unexpected replacement readback: %v", err)
-			}
-			if files := itemFiles(t, dir); len(files) != 1 || files[0] != filepath.Base(b.path(key)) {
-				t.Fatalf("unexpected files after replacement: %v", files)
-			}
-		})
+// TestDPAPIFileStoreReplaceAroundHeldReaders: a reader that shares delete, as
+// Get does, keeps the prior item and never delays Put. A holder that does not
+// share delete refuses Put at once and keeps the prior item [READERS-SHARE-DELETE].
+func TestDPAPIFileStoreReplaceAroundHeldReaders(t *testing.T) {
+	backend, dir := dpapiStore(t)
+	b := backend.(dpapiFile)
+	const key = "test/dpapi/replacement"
+	const prior = "prior synthetic value"
+	const replacement = "new synthetic value"
+	if err := b.Put(key, []byte(prior)); err != nil {
+		t.Fatal(err)
+	}
+	name, err := windows.UTF16PtrFromString(b.path(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := windows.CreateFile(name, windows.GENERIC_READ,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := os.NewFile(uintptr(reader), "held credential item")
+	before, err := io.ReadAll(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Put(key, []byte(replacement)); err != nil {
+		t.Fatalf("replace with a delete-sharing reader open: %v", err)
+	}
+	if _, err := held.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := io.ReadAll(held); err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("the held reader lost the prior item: %v", err)
+	}
+	if err := held.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.Get(key)
+	if err != nil || string(got) != replacement {
+		t.Fatalf("replacement readback: %v", err)
+	}
+	clear(got)
+
+	holdStateWithoutDeleteShare(t, b.path(key))
+	started := time.Now()
+	if err := b.Put(key, []byte(prior)); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("replace with a holder that does not share delete: %v", err)
+	}
+	if elapsed := time.Since(started); elapsed >= 500*time.Millisecond {
+		t.Fatalf("a held item refused its replace only after %v", elapsed)
+	}
+	got, err = b.Get(key)
+	defer clear(got)
+	if err != nil || string(got) != replacement {
+		t.Fatalf("a refused replace changed the item: %v", err)
+	}
+	if files := itemFiles(t, dir); len(files) != 1 || files[0] != filepath.Base(b.path(key)) {
+		t.Fatalf("unexpected files after replacement: %v", files)
 	}
 }
 

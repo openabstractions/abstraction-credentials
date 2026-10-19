@@ -29,7 +29,22 @@ type dbusConn struct {
 	conn   net.Conn
 	reader *bufio.Reader
 	serial uint32
+	// signals holds Secret Service prompt signals that arrived while a call
+	// waited for its reply, up to maxQueuedSignals, for a later signal wait.
+	signals []dbusMessage
 }
+
+// dbusMessage is one received message: kind 2 is a method return, 3 an error,
+// 4 a signal.
+type dbusMessage struct {
+	kind                        byte
+	serial, replyTo             uint32
+	errName, sig                string
+	path, iface, member, sender string
+	body                        []byte
+}
+
+const maxQueuedSignals = 64
 
 var errDBusProtocol = errors.New("credentials: d-bus protocol error")
 
@@ -100,100 +115,162 @@ func unescapeAddress(v string) string {
 
 func (d *dbusConn) Close() error { return d.conn.Close() }
 
+func (d *dbusConn) setDeadline(t time.Time) error { return d.conn.SetDeadline(t) }
+
 // dbusError is an error reply; name is the D-Bus error name.
 type dbusError struct{ name, message string }
 
 func (e *dbusError) Error() string { return "d-bus " + e.name + ": " + e.message }
 
-func (d *dbusConn) call(dest, path, iface, member, sig string, args ...any) ([]any, error) {
+// send writes one message of kind with the header fields and a body of sig
+// and args, and returns its serial.
+func (d *dbusConn) send(kind byte, fields []any, sig string, args ...any) (uint32, error) {
 	d.serial++
 	serial := d.serial
 	var body encoder
 	if err := body.values(sig, args); err != nil {
-		return nil, err
+		return 0, err
 	}
+	if sig != "" {
+		fields = append(fields, []any{byte(8), variant{"g", sig}})
+	}
+	var msg encoder
+	msg.buf = append(msg.buf, 'l', kind, 0, 1)
+	msg.u32(uint32(len(body.buf)))
+	msg.u32(serial)
+	if err := msg.value("a(yv)", fields); err != nil {
+		return 0, err
+	}
+	msg.align(8)
+	msg.buf = append(msg.buf, body.buf...)
+	if _, err := d.conn.Write(msg.buf); err != nil {
+		return 0, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	return serial, nil
+}
+
+func (d *dbusConn) call(dest, path, iface, member, sig string, args ...any) ([]any, error) {
 	fields := []any{
 		[]any{byte(1), variant{"o", path}},
 		[]any{byte(2), variant{"s", iface}},
 		[]any{byte(3), variant{"s", member}},
 		[]any{byte(6), variant{"s", dest}},
 	}
-	if sig != "" {
-		fields = append(fields, []any{byte(8), variant{"g", sig}})
-	}
-	var msg encoder
-	msg.buf = append(msg.buf, 'l', 1, 0, 1)
-	msg.u32(uint32(len(body.buf)))
-	msg.u32(serial)
-	if err := msg.value("a(yv)", fields); err != nil {
+	serial, err := d.send(1, fields, sig, args...)
+	if err != nil {
 		return nil, err
 	}
-	msg.align(8)
-	msg.buf = append(msg.buf, body.buf...)
-	if _, err := d.conn.Write(msg.buf); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
-	}
 	for {
-		kind, replyTo, errName, replySig, payload, err := d.read()
+		m, err := d.read()
 		if err != nil {
 			return nil, err
 		}
-		if (kind != 2 && kind != 3) || replyTo != serial {
+		if m.kind == 4 && m.iface == secretsPrompt && len(d.signals) < maxQueuedSignals {
+			d.signals = append(d.signals, m)
+		}
+		if (m.kind != 2 && m.kind != 3) || m.replyTo != serial {
 			continue
 		}
-		dec := decoder{buf: payload}
-		values, err := dec.values(replySig)
+		dec := decoder{buf: m.body}
+		values, err := dec.values(m.sig)
 		if err != nil {
 			return nil, err
 		}
-		if kind == 3 {
+		if m.kind == 3 {
 			message := ""
 			if len(values) > 0 {
 				message, _ = values[0].(string)
 			}
-			return nil, &dbusError{name: errName, message: message}
+			return nil, &dbusError{name: m.errName, message: message}
 		}
 		return values, nil
 	}
 }
 
-func (d *dbusConn) read() (kind byte, replyTo uint32, errName, sig string, body []byte, err error) {
+// signal waits until deadline for a signal from sender, the bus's unique name
+// of the expected owner, on path, iface and member, and returns its values.
+// A signal that arrived during an earlier call counts. The caller adds the
+// match rule first.
+func (d *dbusConn) signal(sender, path, iface, member string, deadline time.Time) ([]any, error) {
+	if err := d.conn.SetDeadline(deadline); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	matches := func(m dbusMessage) bool {
+		return m.kind == 4 && m.sender == sender && m.path == path && m.iface == iface && m.member == member
+	}
+	decode := func(m dbusMessage) ([]any, error) {
+		dec := decoder{buf: m.body}
+		return dec.values(m.sig)
+	}
+	for i, m := range d.signals {
+		if matches(m) {
+			d.signals = append(d.signals[:i], d.signals[i+1:]...)
+			return decode(m)
+		}
+	}
+	for {
+		m, err := d.read()
+		if err != nil {
+			return nil, err
+		}
+		if matches(m) {
+			return decode(m)
+		}
+	}
+}
+
+func (d *dbusConn) read() (dbusMessage, error) {
 	head := make([]byte, 16)
-	if _, err = io.ReadFull(d.reader, head); err != nil {
-		return 0, 0, "", "", nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	if _, err := io.ReadFull(d.reader, head); err != nil {
+		return dbusMessage{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	if head[0] != 'l' {
-		return 0, 0, "", "", nil, errDBusProtocol
+		return dbusMessage{}, errDBusProtocol
 	}
 	bodyLen := binary.LittleEndian.Uint32(head[4:8])
 	fieldsLen := binary.LittleEndian.Uint32(head[12:16])
 	if bodyLen > 1<<20 || fieldsLen > 1<<16 {
-		return 0, 0, "", "", nil, errDBusProtocol
+		return dbusMessage{}, errDBusProtocol
 	}
 	pad := (8 - (16+int(fieldsLen))%8) % 8
 	rest := make([]byte, int(fieldsLen)+pad+int(bodyLen))
-	if _, err = io.ReadFull(d.reader, rest); err != nil {
-		return 0, 0, "", "", nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	if _, err := io.ReadFull(d.reader, rest); err != nil {
+		return dbusMessage{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	all := append(head, rest...)
 	dec := decoder{buf: all, pos: 12}
 	fields, err := dec.value("a(yv)")
 	if err != nil {
-		return 0, 0, "", "", nil, err
+		return dbusMessage{}, err
 	}
+	m := dbusMessage{kind: head[1], serial: binary.LittleEndian.Uint32(head[8:12])}
 	for _, f := range fields.([]any) {
-		pair := f.([]any)
-		code, v := pair[0].(byte), pair[1].(variant)
+		pair, ok := f.([]any)
+		if !ok || len(pair) != 2 {
+			return dbusMessage{}, errDBusProtocol
+		}
+		code, _ := pair[0].(byte)
+		v, _ := pair[1].(variant)
+		text, _ := v.value.(string)
 		switch code {
+		case 1:
+			m.path = text
+		case 2:
+			m.iface = text
+		case 3:
+			m.member = text
 		case 4:
-			errName, _ = v.value.(string)
+			m.errName = text
 		case 5:
-			replyTo, _ = v.value.(uint32)
+			m.replyTo, _ = v.value.(uint32)
+		case 7:
+			m.sender = text
 		case 8:
-			sig, _ = v.value.(string)
+			m.sig = text
 		}
 	}
-	return head[1], replyTo, errName, sig, all[16+int(fieldsLen)+pad:], nil
+	m.body = all[16+int(fieldsLen)+pad:]
+	return m, nil
 }
 
 type encoder struct{ buf []byte }

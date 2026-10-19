@@ -3,6 +3,7 @@
 package credentials
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"runtime"
@@ -63,9 +64,48 @@ var (
 	storeMutex     windows.Handle
 )
 
-// storeLockWait bounds one call's whole wait for the store, in this process
-// and across processes. Tests shorten it.
-var storeLockWait = 10 * time.Second
+// slotHolder names the operation holding storeSlot and since when, for the
+// error a waiter returns when its context ends first.
+var slotHolder struct {
+	sync.Mutex
+	operation string
+	since     time.Time
+}
+
+func holdingSlot(operation string) {
+	slotHolder.Lock()
+	slotHolder.operation, slotHolder.since = operation, time.Now()
+	slotHolder.Unlock()
+}
+
+// releaseSlot clears the holder's name and frees storeSlot.
+func releaseSlot() {
+	slotHolder.Lock()
+	slotHolder.operation = ""
+	slotHolder.Unlock()
+	<-storeSlot
+}
+
+// callerlessLockWait bounds the store lock wait of a call whose caller passes
+// no context: the holder's writes, and its reads outside Check and Apply. The
+// generated service dispatchers hand their handlers no caller deadline until
+// ruling 49.5 (FRAME-CALLER-DEADLINE) lands; such a call then takes its
+// caller's context. The bound keeps a call that holds the holder's lock from
+// waiting forever on a mutex another program of the account holds.
+const callerlessLockWait = 10 * time.Second
+
+func callerless() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), callerlessLockWait)
+}
+
+func slotHolderText() string {
+	slotHolder.Lock()
+	defer slotHolder.Unlock()
+	if slotHolder.operation == "" {
+		return "a call of this process"
+	}
+	return fmt.Sprintf("%s of this process since %s", slotHolder.operation, slotHolder.since.Format(time.RFC3339Nano))
+}
 
 // sessionStoreMutex is the account's Credential Manager lock in this logon
 // session, or 0 when it cannot be opened; the process lock alone then remains
@@ -110,34 +150,47 @@ func (credentialManager) degraded() string {
 	return ""
 }
 
-// lockStore serializes one call on the store. The call has one deadline from
-// entry: the wait for this process's slot and the wait for the session mutex
-// share storeLockWait, so a queue of callers behind a stuck holder each read
-// unavailable within it. An abandoned mutex (its holder exited inside a call)
-// is taken over.
-func lockStore() (func(), error) {
-	deadline := time.Now().Add(storeLockWait)
-	unavailable := fmt.Errorf("%w: Credential Manager lock", ErrUnavailable)
-	timer := time.NewTimer(storeLockWait)
-	defer timer.Stop()
+// lockStore serializes one call on the store for operation. The waits for
+// this process's slot and for the session mutex both end with ctx. A waiter
+// whose context ends names the holder: the operation of this process holding
+// the slot, or another program of this logon session holding the mutex (a
+// call in this process takes the slot before it waits for the mutex). An
+// abandoned mutex (its holder exited inside a call) is taken over.
+func lockStore(ctx context.Context, operation string) (func(), error) {
 	select {
 	case storeSlot <- struct{}{}:
-	case <-timer.C:
-		return nil, unavailable
+	case <-ctx.Done():
+		return nil, fmt.Errorf("%w: Credential Manager lock held by %s: %s %v", ErrUnavailable, slotHolderText(), operation, ctx.Err())
 	}
-	release := func() { <-storeSlot }
+	holdingSlot(operation)
+	release := releaseSlot
 	h := sessionStoreMutex()
 	if h == 0 {
 		return release, nil
 	}
-	remaining := time.Until(deadline)
-	if remaining <= 0 {
+	// The context's end signals cancel, which the wait takes with the mutex.
+	cancel, err := windows.CreateEvent(nil, 1, 0, nil)
+	if err != nil {
 		release()
-		return nil, unavailable
+		return nil, fmt.Errorf("%w: Credential Manager lock event: %v", ErrUnavailable, err)
 	}
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		select {
+		case <-ctx.Done():
+			//unchecked: the event stays open until this goroutine ends; SetEvent on an open event succeeds
+			windows.SetEvent(cancel)
+		case <-stop:
+		}
+	}()
 	// A Windows mutex belongs to a thread.
 	runtime.LockOSThread()
-	event, err := windows.WaitForSingleObject(h, uint32(remaining.Milliseconds()))
+	event, err := windows.WaitForMultipleObjects([]windows.Handle{h, cancel}, false, windows.INFINITE)
+	close(stop)
+	<-stopped
+	//unchecked: this call created the event and no one else holds it
+	windows.CloseHandle(cancel)
 	if err == nil && (event == windows.WAIT_OBJECT_0 || event == windows.WAIT_ABANDONED) {
 		return func() {
 			//unchecked: this thread owns the mutex it waited for; release fails only for a mutex the thread does not own
@@ -148,7 +201,10 @@ func lockStore() (func(), error) {
 	}
 	runtime.UnlockOSThread()
 	release()
-	return nil, unavailable
+	if err != nil {
+		return nil, fmt.Errorf("%w: Credential Manager lock wait: %v", ErrUnavailable, err)
+	}
+	return nil, fmt.Errorf("%w: Credential Manager lock held by another program of this logon session: %s %v", ErrUnavailable, operation, ctx.Err())
 }
 
 // NewCredentialManager selects the Windows Credential Manager of the account the
@@ -163,7 +219,13 @@ func NewCredentialManager() (Backend, error) {
 func (credentialManager) Name() string        { return StoreWindowsCredentialManager }
 func (credentialManager) MaxSecretBytes() int { return credentialManagerMaxBlob }
 
-func (credentialManager) Put(key string, secret []byte) error {
+func (c credentialManager) Put(key string, secret []byte) error {
+	ctx, cancel := callerless()
+	defer cancel()
+	return c.PutContext(ctx, key, secret)
+}
+
+func (credentialManager) PutContext(ctx context.Context, key string, secret []byte) error {
 	if len(secret) < 1 || len(secret) > credentialManagerMaxBlob {
 		return fmt.Errorf("%w: secret outside the Credential Manager bound", ErrUnavailable)
 	}
@@ -175,7 +237,7 @@ func (credentialManager) Put(key string, secret []byte) error {
 	user, _ := windows.UTF16PtrFromString("openabstractions")
 	cred := credentialW{Type: credTypeGeneric, TargetName: target, CredentialBlobSize: uint32(len(secret)),
 		CredentialBlob: &secret[0], Persist: credPersistLocalMachine, UserName: user}
-	unlock, err := lockStore()
+	unlock, err := lockStore(ctx, "CredWriteW")
 	if err != nil {
 		return err
 	}
@@ -195,12 +257,18 @@ var credentialRead = func(target *uint16, cred **credentialW) error {
 }
 var credentialFree = func(cred *credentialW) { procCredFree.Call(uintptr(unsafe.Pointer(cred))) }
 
-func (credentialManager) Get(key string) ([]byte, error) {
+func (c credentialManager) Get(key string) ([]byte, error) {
+	ctx, cancel := callerless()
+	defer cancel()
+	return c.GetContext(ctx, key)
+}
+
+func (credentialManager) GetContext(ctx context.Context, key string) ([]byte, error) {
 	target, err := windows.UTF16PtrFromString(key)
 	if err != nil {
 		return nil, fmt.Errorf("%w: target name", ErrUnavailable)
 	}
-	unlock, err := lockStore()
+	unlock, err := lockStore(ctx, "CredReadW")
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +312,9 @@ func (credentialManager) Targets(prefix string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: target filter", ErrUnavailable)
 	}
-	unlock, err := lockStore()
+	ctx, cancel := callerless()
+	defer cancel()
+	unlock, err := lockStore(ctx, "CredEnumerateW")
 	if err != nil {
 		return nil, err
 	}
@@ -265,12 +335,18 @@ func (credentialManager) Targets(prefix string) ([]string, error) {
 	return names, nil
 }
 
-func (credentialManager) Delete(key string) error {
+func (c credentialManager) Delete(key string) error {
+	ctx, cancel := callerless()
+	defer cancel()
+	return c.DeleteContext(ctx, key)
+}
+
+func (credentialManager) DeleteContext(ctx context.Context, key string) error {
 	target, err := windows.UTF16PtrFromString(key)
 	if err != nil {
 		return fmt.Errorf("%w: target name", ErrUnavailable)
 	}
-	unlock, err := lockStore()
+	unlock, err := lockStore(ctx, "CredDeleteW")
 	if err != nil {
 		return err
 	}

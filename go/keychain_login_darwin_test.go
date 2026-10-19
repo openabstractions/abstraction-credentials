@@ -152,3 +152,76 @@ func TestLoginKeychainNativeCRUD(t *testing.T) {
 		t.Fatal("absent delete:", err)
 	}
 }
+
+// signedUpgradeStamp names the build under test. scripts/mac_keychain_signed_check.sh
+// sets it with -ldflags -X so its two builds differ in content.
+var signedUpgradeStamp string
+
+const signedUpgradeSecret = "signed upgrade dummy"
+
+// TestLoginKeychainSignedUpgrade is one phase of the signed upgrade check of
+// ruling 2026-12-06 macos-keychain-layout, driven by
+// scripts/mac_keychain_signed_check.sh with the owner's Developer ID. Build A
+// writes a dummy item; build B, signed as the same team and identifier,
+// reads it at A's path and at a second path with no prompt and deletes it; a
+// copy signed under another identifier reads ErrUnavailable. Security UI is
+// off in every phase, so a prompt fails the phase.
+func TestLoginKeychainSignedUpgrade(t *testing.T) {
+	phase := os.Getenv("OA_TEST_LOGIN_KEYCHAIN_PHASE")
+	if phase == "" {
+		t.Skip("scripts/mac_keychain_signed_check.sh runs the signed upgrade phases")
+	}
+	if want := os.Getenv("OA_TEST_LOGIN_KEYCHAIN_STAMP"); signedUpgradeStamp == "" || signedUpgradeStamp != want {
+		t.Fatalf("build stamp %q, the check expects %q", signedUpgradeStamp, want)
+	}
+	key := os.Getenv("OA_TEST_LOGIN_KEYCHAIN_KEY")
+	if !strings.HasPrefix(key, "oa-test-login-") {
+		t.Fatalf("the dummy item key %q is outside the test names", key)
+	}
+	if err := DisableLoginKeychainInteraction(); err != nil {
+		t.Fatal(err)
+	}
+	path := os.Getenv("OA_TEST_LOGIN_KEYCHAIN_PATH")
+	if path == "" {
+		var err error
+		if path, err = DefaultLoginKeychainPath(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := NewLoginKeychainAt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	switch phase {
+	case "write":
+		if _, err := b.Get(key); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("before the write: %v", err)
+		}
+		if err := b.Put(key, []byte(signedUpgradeSecret)); err != nil {
+			t.Fatal(err)
+		}
+	case "read":
+		secret, err := b.Get(key)
+		ok := err == nil && string(secret) == signedUpgradeSecret
+		clear(secret)
+		if !ok {
+			t.Fatalf("build %s read the item of the earlier build: %v", signedUpgradeStamp, err)
+		}
+	case "foreign":
+		secret, err := b.Get(key)
+		n := len(secret)
+		clear(secret)
+		if !errors.Is(err, ErrUnavailable) || n != 0 {
+			t.Fatalf("another identifier read %d bytes: %v, want ErrUnavailable", n, err)
+		}
+	case "delete":
+		if err := b.Delete(key); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Get(key); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("after the delete: %v", err)
+		}
+	default:
+		t.Fatalf("unknown phase %q", phase)
+	}
+}

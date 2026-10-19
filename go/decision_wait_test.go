@@ -59,7 +59,7 @@ func TestUseRechecksCurrentRecordAfterDecisionWait(t *testing.T) {
 				}
 				done := make(chan wire.ApplyResult, 1)
 				go func() {
-					usage := use(reg.Name, "cdn-lfs.huggingface.co")
+					usage := use(reg.Name, "huggingface.co")
 					if read {
 						done <- h.Apply(context.Background(), usage, decision)
 						return

@@ -126,6 +126,7 @@ const ServiceErrorCodeUnknownVersion = wire.ServiceErrorCodeUnknownVersion
 const ServiceErrorCodeUnknownService = wire.ServiceErrorCodeUnknownService
 const ServiceErrorCodeUnknownMethod = wire.ServiceErrorCodeUnknownMethod
 const ServiceErrorCodeWrongMode = wire.ServiceErrorCodeWrongMode
+const ServiceErrorCodeInternal = wire.ServiceErrorCodeInternal
 
 func ServiceErrorCodeValues() []ServiceErrorCode { return wire.ServiceErrorCodeValues() }
 

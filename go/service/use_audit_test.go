@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"github.com/openabstractions/abstraction-identity/listen"
 	"os"
 	"os/user"
 	"sync/atomic"
@@ -56,7 +57,7 @@ func TestNativeLegacyUseAuditRetainsQuietRightsDecision(t *testing.T) {
 		}
 	})
 	usage := wire.Use{Subject: self, Name: "alpha", Consumer: "abstraction.download/http-execution@1", Target: "huggingface.co"}
-	applier := client.NewApplier(endpoint)
+	applier := client.NewApplierWithTransport(listen.FrameClient{Endpoint: endpoint})
 	for _, word := range []string{"denied", "not_granted", "unknown_action", "invalid", "forbidden", "unavailable"} {
 		current.Store(word)
 		for _, read := range []bool{false, true} {

@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import enum
 
+from abstraction.rights.api import _codec as _dependency_rights
 
 _HEX = b"0123456789abcdef"
 _WS = (0x20, 0x09, 0x0A, 0x0D)
@@ -106,6 +107,10 @@ def _write_list(out, v, depth, enc):
         out += b"\n"
     _pad(out, depth)
     out += b"]"
+
+_Imported0 = _dependency_rights.Subject
+
+_Imported1 = _dependency_rights.RefusalDetail
 
 
 try:
@@ -222,6 +227,92 @@ class MetadataReadOutcome(_StrEnum):
     CONFLICT = "conflict"
 
 
+class AvailabilityCause(_StrEnum):
+    LOCKED = "locked"
+    OTHER = "other"
+
+
+class StoreOutcomeV2(_StrEnum):
+    STORED = "stored"
+    CONFLICT = "conflict"
+    INVALID = "invalid"
+    UNSUPPORTED_KIND = "unsupported_kind"
+    NO_SECURE_STORE = "no_secure_store"
+    EXHAUSTED = "exhausted"
+    FORBIDDEN = "forbidden"
+    UNAVAILABLE = "unavailable"
+    NOT_PERMITTED = "not_permitted"
+
+
+class RotateOutcomeV2(_StrEnum):
+    ROTATED = "rotated"
+    UNKNOWN = "unknown"
+    CONFLICT = "conflict"
+    INVALID = "invalid"
+    NO_SECURE_STORE = "no_secure_store"
+    FORBIDDEN = "forbidden"
+    UNAVAILABLE = "unavailable"
+    NOT_PERMITTED = "not_permitted"
+
+
+class RevokeOutcomeV2(_StrEnum):
+    REVOKED = "revoked"
+    UNKNOWN = "unknown"
+    CONFLICT = "conflict"
+    INVALID = "invalid"
+    FORBIDDEN = "forbidden"
+    UNAVAILABLE = "unavailable"
+    NOT_PERMITTED = "not_permitted"
+
+
+class PageOutcomeV2(_StrEnum):
+    PAGE = "page"
+    GAP = "gap"
+    INVALID = "invalid"
+    FORBIDDEN = "forbidden"
+    UNAVAILABLE = "unavailable"
+    NOT_PERMITTED = "not_permitted"
+
+
+class MetadataReadOutcomeV2(_StrEnum):
+    FOUND = "found"
+    UNKNOWN = "unknown"
+    INVALID = "invalid"
+    FORBIDDEN = "forbidden"
+    UNAVAILABLE = "unavailable"
+    CONFLICT = "conflict"
+    NOT_PERMITTED = "not_permitted"
+
+
+class SecretReadOutcomeV2(_StrEnum):
+    READ = "read"
+    UNKNOWN = "unknown"
+    EXPIRED = "expired"
+    REVOKED = "revoked"
+    LOST = "lost"
+    INVALID = "invalid"
+    FORBIDDEN = "forbidden"
+    UNAVAILABLE = "unavailable"
+    CONFLICT = "conflict"
+    UNSUPPORTED_KIND = "unsupported_kind"
+    NOT_PERMITTED = "not_permitted"
+
+
+class WrapKeyOutcome(_StrEnum):
+    WRAPPED = "wrapped"
+    INVALID = "invalid"
+    FORBIDDEN = "forbidden"
+    UNAVAILABLE = "unavailable"
+
+
+class UnwrapKeyOutcome(_StrEnum):
+    UNWRAPPED = "unwrapped"
+    MISMATCH = "mismatch"
+    INVALID = "invalid"
+    FORBIDDEN = "forbidden"
+    UNAVAILABLE = "unavailable"
+
+
 class ServiceErrorCode(_StrEnum):
     HANDLER_ERROR = "handler_error"
     INVALID_RESULT = "invalid_result"
@@ -229,6 +320,7 @@ class ServiceErrorCode(_StrEnum):
     UNKNOWN_SERVICE = "unknown_service"
     UNKNOWN_METHOD = "unknown_method"
     WRONG_MODE = "wrong_mode"
+    INTERNAL = "internal"
 
 
 CREDENTIAL_KINDS = ["bearer", "header"]
@@ -260,11 +352,10 @@ class Subject:
 @dataclasses.dataclass(kw_only=True)
 class Scope:
     """[Scope](https://openabstractions.github.io/reference.html#concept-credentials.credential-scope)
-    constrains credential use. targets: 1..16 lowercase host names, each
-    covering itself and its subdomains; no scheme, port, path or wildcard
-    characters. consumers: 1..8 wire contract names of services that may apply
-    the credential. Both lists are exact; a host or contract outside them is
-    refused at Apply."""
+    constrains credential use. targets: 1..16 exact lowercase host names; no
+    scheme, port, path or wildcard characters. consumers: 1..8 exact wire
+    contract names of services that may apply the credential. Apply refuses a
+    host or contract outside those lists."""
 
     targets: list[str] = dataclasses.field(default_factory=list)
     consumers: list[str] = dataclasses.field(default_factory=list)
@@ -534,6 +625,256 @@ class MetadataReadResult:
 
 
 @dataclasses.dataclass(kw_only=True)
+class MetadataV2:
+    """Metadata with the shared rights.Subject as registered_by. Metadata only: no
+    field derives from the secret bytes, and registered_by is provenance that
+    carries no proof."""
+
+    name: str = ""
+    kind: str = ""
+    revision: str = ""
+    state: State | str = ""
+    scope: Scope = dataclasses.field(default_factory=Scope)
+    registered_by: _dependency_rights.Subject = dataclasses.field(default_factory=_Imported0)
+    registered: str = ""
+    expires: str = ""
+    header: str = ""
+    last_applied: str = ""
+
+
+@dataclasses.dataclass(kw_only=True)
+class StoreResultV2:
+    """StoreResult of manager@1. not_permitted is an evaluated rights refusal of
+    the bound caller; forbidden is a caller the receiving boundary could not
+    bind. availability_cause, unlock_prompt and retry_after_ms are set only with
+    unavailable (CRED-B4): availability_cause is locked when the configured
+    platform store is locked and other otherwise; unlock_prompt is true while
+    the OS unlock prompt shows, so the person can answer it; retry_after_ms is
+    the calling program's remaining unlock backoff. Refusal carries the
+    evaluated Rights decision and a pending question when one is known. They
+    carry no secret, store path or backend text."""
+
+    outcome: StoreOutcomeV2 | None = None
+    revision: str = ""
+    current: MetadataV2 | None = None
+    availability_cause: AvailabilityCause | None = None
+    unlock_prompt: bool = False
+    retry_after_ms: int | None = None
+    refusal: _dependency_rights.RefusalDetail | None = None
+
+
+@dataclasses.dataclass(kw_only=True)
+class RotateResultV2:
+    """RotateResult of manager@1, with not_permitted as StoreResultV2 has it.
+    availability_cause, unlock_prompt and retry_after_ms are set only with
+    unavailable (CRED-B4): availability_cause is locked when the configured
+    platform store is locked and other otherwise; unlock_prompt is true while
+    the OS unlock prompt shows, so the person can answer it; retry_after_ms is
+    the calling program's remaining unlock backoff. Refusal carries the
+    evaluated Rights decision and a pending question when one is known. They
+    carry no secret, store path or backend text."""
+
+    outcome: RotateOutcomeV2 | None = None
+    revision: str = ""
+    current: MetadataV2 | None = None
+    availability_cause: AvailabilityCause | None = None
+    unlock_prompt: bool = False
+    retry_after_ms: int | None = None
+    refusal: _dependency_rights.RefusalDetail | None = None
+
+
+@dataclasses.dataclass(kw_only=True)
+class RevokeResultV2:
+    """RevokeResult of manager@1, with not_permitted as StoreResultV2 has it.
+    availability_cause, unlock_prompt and retry_after_ms are set only with
+    unavailable (CRED-B4): availability_cause is locked when the configured
+    platform store is locked and other otherwise; unlock_prompt is true while
+    the OS unlock prompt shows, so the person can answer it; retry_after_ms is
+    the calling program's remaining unlock backoff. Refusal carries the
+    evaluated Rights decision and a pending question when one is known. They
+    carry no secret, store path or backend text."""
+
+    outcome: RevokeOutcomeV2 | None = None
+    revision: str = ""
+    availability_cause: AvailabilityCause | None = None
+    unlock_prompt: bool = False
+    retry_after_ms: int | None = None
+    refusal: _dependency_rights.RefusalDetail | None = None
+
+
+@dataclasses.dataclass(kw_only=True)
+class MetadataPageV2:
+    """MetadataPage of manager@1, with MetadataV2 records and not_permitted as
+    StoreResultV2 has it. availability_cause, unlock_prompt and retry_after_ms
+    are set only with unavailable (CRED-B4): availability_cause is locked when
+    the configured platform store is locked and other otherwise; unlock_prompt
+    is true while the OS unlock prompt shows, so the person can answer it;
+    retry_after_ms is the calling program's remaining unlock backoff. Refusal
+    carries the evaluated Rights decision and a pending question when one is
+    known. They carry no secret, store path or backend text."""
+
+    outcome: PageOutcomeV2 | None = None
+    limits: Limits = dataclasses.field(default_factory=Limits)
+    records: list[MetadataV2] = dataclasses.field(default_factory=list)
+    next: str = ""
+    complete: bool = False
+    availability_cause: AvailabilityCause | None = None
+    unlock_prompt: bool = False
+    retry_after_ms: int | None = None
+    refusal: _dependency_rights.RefusalDetail | None = None
+
+
+@dataclasses.dataclass(kw_only=True)
+class AuditEntryV2:
+    """AuditEntry with the shared rights.Subject. Entries carry names and never
+    values."""
+
+    sequence: int = 0
+    time: str = ""
+    event: str = ""
+    name: str = ""
+    revision: str = ""
+    subject: _dependency_rights.Subject | None = None
+    consumer: str = ""
+    target: str = ""
+    outcome: str = ""
+
+
+@dataclasses.dataclass(kw_only=True)
+class AuditPageV2:
+    """AuditPage of manager@1, with AuditEntryV2 entries and not_permitted as
+    StoreResultV2 has it. availability_cause, unlock_prompt and retry_after_ms
+    are set only with unavailable (CRED-B4): availability_cause is locked when
+    the configured platform store is locked and other otherwise; unlock_prompt
+    is true while the OS unlock prompt shows, so the person can answer it;
+    retry_after_ms is the calling program's remaining unlock backoff. Refusal
+    carries the evaluated Rights decision and a pending question when one is
+    known. They carry no secret, store path or backend text."""
+
+    outcome: PageOutcomeV2 | None = None
+    entries: list[AuditEntryV2] = dataclasses.field(default_factory=list)
+    next: str = ""
+    at_end: bool = False
+    availability_cause: AvailabilityCause | None = None
+    unlock_prompt: bool = False
+    retry_after_ms: int | None = None
+    refusal: _dependency_rights.RefusalDetail | None = None
+
+
+@dataclasses.dataclass(kw_only=True)
+class MetadataReadResultV2:
+    """MetadataReadResult of manager@1, with not_permitted as StoreResultV2 has it.
+    availability_cause, unlock_prompt and retry_after_ms are set only with
+    unavailable (CRED-B4): availability_cause is locked when the configured
+    platform store is locked and other otherwise; unlock_prompt is true while
+    the OS unlock prompt shows, so the person can answer it; retry_after_ms is
+    the calling program's remaining unlock backoff. Refusal carries the
+    evaluated Rights decision and a pending question when one is known. They
+    carry no secret, store path or backend text."""
+
+    outcome: MetadataReadOutcomeV2 | None = None
+    current: MetadataV2 | None = None
+    availability_cause: AvailabilityCause | None = None
+    unlock_prompt: bool = False
+    retry_after_ms: int | None = None
+    refusal: _dependency_rights.RefusalDetail | None = None
+
+
+@dataclasses.dataclass(kw_only=True)
+class UseV2:
+    """Use with the shared rights.Subject. subject is the submitting caller as the
+    authorized enforcer bound it; serialization conveys no proof.
+    resource_profile selects exactly abstraction.credentials/named-use@1 or
+    abstraction.credentials/named-use@2. An unknown profile is invalid."""
+
+    subject: _dependency_rights.Subject = dataclasses.field(default_factory=_Imported0)
+    consumer: str = ""
+    name: str = ""
+    target: str = ""
+    challenge: str = ""
+    resource_profile: str = ""
+
+
+@dataclasses.dataclass(kw_only=True)
+class CheckResultV2:
+    """CheckResult of applier@3. availability_cause, unlock_prompt and
+    retry_after_ms are set only with unavailable (CRED-B4): availability_cause
+    is locked when the configured platform store is locked and other otherwise;
+    unlock_prompt is true while the OS unlock prompt shows, so the person can
+    answer it; retry_after_ms is the calling program's remaining unlock backoff.
+    Refusal carries the evaluated Rights decision and a pending question when
+    one is known. They carry no secret, store path or backend text."""
+
+    outcome: ApplyOutcome | None = None
+    revision: str = ""
+    availability_cause: AvailabilityCause | None = None
+    unlock_prompt: bool = False
+    retry_after_ms: int | None = None
+    refusal: _dependency_rights.RefusalDetail | None = None
+
+
+@dataclasses.dataclass(kw_only=True)
+class ApplyResultV2:
+    """ApplyResult of applier@3. headers is present exactly for applied and is sent
+    once by the designated service. availability_cause, unlock_prompt and
+    retry_after_ms are set only with unavailable (CRED-B4): availability_cause
+    is locked when the configured platform store is locked and other otherwise;
+    unlock_prompt is true while the OS unlock prompt shows, so the person can
+    answer it; retry_after_ms is the calling program's remaining unlock backoff.
+    Refusal carries the evaluated Rights decision and a pending question when
+    one is known. They carry no secret, store path or backend text."""
+
+    outcome: ApplyOutcome | None = None
+    revision: str = ""
+    headers: dict[str, str] = dataclasses.field(default_factory=dict)
+    availability_cause: AvailabilityCause | None = None
+    unlock_prompt: bool = False
+    retry_after_ms: int | None = None
+    refusal: _dependency_rights.RefusalDetail | None = None
+
+
+@dataclasses.dataclass(kw_only=True)
+class SecretReadResultV2:
+    """SecretReadResult of reader@2. not_permitted is an evaluated refusal of the
+    bound requester's Read authority; forbidden is a requester the receiving
+    boundary could not bind. availability_cause, unlock_prompt and
+    retry_after_ms are set only with unavailable (CRED-B4): availability_cause
+    is locked when the configured platform store is locked and other otherwise;
+    unlock_prompt is true while the OS unlock prompt shows, so the person can
+    answer it; retry_after_ms is the calling program's remaining unlock backoff.
+    Refusal carries the evaluated Rights decision and a pending question when
+    one is known. They carry no secret, store path or backend text."""
+
+    outcome: SecretReadOutcomeV2 | None = None
+    value: SecretValue | None = None
+    availability_cause: AvailabilityCause | None = None
+    unlock_prompt: bool = False
+    retry_after_ms: int | None = None
+    refusal: _dependency_rights.RefusalDetail | None = None
+
+
+@dataclasses.dataclass(kw_only=True)
+class WrapKeyResult:
+    """wrapped is present exactly for wrapped: the key sealed under the account's
+    wrapping key with scope and aad bound to it. It is opaque to the caller,
+    which stores it in its envelope."""
+
+    outcome: WrapKeyOutcome | None = None
+    wrapped: bytes | None = None
+
+
+@dataclasses.dataclass(kw_only=True)
+class UnwrapKeyResult:
+    """key is present exactly for unwrapped. mismatch is a wrapped key that fails
+    authentication under the account's current wrapping key, scope and aad: a
+    changed scope or aad, a damaged envelope, or a wrapping key deleted since.
+    The caller reads mismatch as a cache miss."""
+
+    outcome: UnwrapKeyOutcome | None = None
+    key: bytes | None = None
+
+
+@dataclasses.dataclass(kw_only=True)
 class _HolderStoreArguments:
     expected_revision: str = ""
     registration: Registration = dataclasses.field(default_factory=Registration)
@@ -612,11 +953,78 @@ class _ScopedApplierApplyArguments:
 
 
 @dataclasses.dataclass(kw_only=True)
+class _ManagerStoreArguments:
+    expected_revision: str = ""
+    registration: Registration = dataclasses.field(default_factory=Registration)
+    wait_ms: int = 0
+
+
+@dataclasses.dataclass(kw_only=True)
+class _ManagerRotateArguments:
+    expected_revision: str = ""
+    rotation: Rotation = dataclasses.field(default_factory=Rotation)
+    wait_ms: int = 0
+
+
+@dataclasses.dataclass(kw_only=True)
+class _ManagerRevokeArguments:
+    expected_revision: str = ""
+    name: str = ""
+
+
+@dataclasses.dataclass(kw_only=True)
+class _ManagerMetadataArguments:
+    name: str = ""
+
+
+@dataclasses.dataclass(kw_only=True)
+class _ManagerListArguments:
+    cursor: str = ""
+    limit: int = 0
+
+
+@dataclasses.dataclass(kw_only=True)
+class _ManagerAuditArguments:
+    cursor: str = ""
+    max_entries: int = 0
+
+
+@dataclasses.dataclass(kw_only=True)
+class _ApplierV3CheckArguments:
+    usage: UseV2 = dataclasses.field(default_factory=UseV2)
+
+
+@dataclasses.dataclass(kw_only=True)
+class _ApplierV3ApplyArguments:
+    usage: UseV2 = dataclasses.field(default_factory=UseV2)
+
+
+@dataclasses.dataclass(kw_only=True)
+class _SecretReaderV2ReadArguments:
+    name: str = ""
+
+
+@dataclasses.dataclass(kw_only=True)
+class _WrapWrapKeyArguments:
+    scope: str = ""
+    key: bytes = b""
+    aad: bytes = b""
+
+
+@dataclasses.dataclass(kw_only=True)
+class _WrapUnwrapKeyArguments:
+    scope: str = ""
+    wrapped: bytes = b""
+    aad: bytes = b""
+
+
+@dataclasses.dataclass(kw_only=True)
 class _ServiceFrame:
     version: int = 0
     service: str = ""
     method: str = ""
     arguments: bytes | str = ""
+    timeout_ms: int | None = None
 
 
 @dataclasses.dataclass(kw_only=True)
@@ -702,6 +1110,61 @@ class _ScopedApplierCheckResult:
 @dataclasses.dataclass(kw_only=True)
 class _ScopedApplierApplyResult:
     value: ApplyResult = dataclasses.field(default_factory=ApplyResult)
+
+
+@dataclasses.dataclass(kw_only=True)
+class _ManagerStoreResult:
+    value: StoreResultV2 = dataclasses.field(default_factory=StoreResultV2)
+
+
+@dataclasses.dataclass(kw_only=True)
+class _ManagerRotateResult:
+    value: RotateResultV2 = dataclasses.field(default_factory=RotateResultV2)
+
+
+@dataclasses.dataclass(kw_only=True)
+class _ManagerRevokeResult:
+    value: RevokeResultV2 = dataclasses.field(default_factory=RevokeResultV2)
+
+
+@dataclasses.dataclass(kw_only=True)
+class _ManagerMetadataResult:
+    value: MetadataReadResultV2 = dataclasses.field(default_factory=MetadataReadResultV2)
+
+
+@dataclasses.dataclass(kw_only=True)
+class _ManagerListResult:
+    value: MetadataPageV2 = dataclasses.field(default_factory=MetadataPageV2)
+
+
+@dataclasses.dataclass(kw_only=True)
+class _ManagerAuditResult:
+    value: AuditPageV2 = dataclasses.field(default_factory=AuditPageV2)
+
+
+@dataclasses.dataclass(kw_only=True)
+class _ApplierV3CheckResult:
+    value: CheckResultV2 = dataclasses.field(default_factory=CheckResultV2)
+
+
+@dataclasses.dataclass(kw_only=True)
+class _ApplierV3ApplyResult:
+    value: ApplyResultV2 = dataclasses.field(default_factory=ApplyResultV2)
+
+
+@dataclasses.dataclass(kw_only=True)
+class _SecretReaderV2ReadResult:
+    value: SecretReadResultV2 = dataclasses.field(default_factory=SecretReadResultV2)
+
+
+@dataclasses.dataclass(kw_only=True)
+class _WrapWrapKeyResult:
+    value: WrapKeyResult = dataclasses.field(default_factory=WrapKeyResult)
+
+
+@dataclasses.dataclass(kw_only=True)
+class _WrapUnwrapKeyResult:
+    value: UnwrapKeyResult = dataclasses.field(default_factory=UnwrapKeyResult)
 
 
 def _write_subject(out, v, depth):
@@ -1291,6 +1754,863 @@ def _write_metadata_read_result(out, v, depth):
     out += b"}"
 
 
+def _write_metadata_v2(out, v, depth):
+    if isinstance(v.name, str):
+        _size = len(v.name.encode("utf-8", "surrogatepass"))
+        if _size < 1 or _size > 64: raise Refusal("bad_value", 0)
+    if isinstance(v.kind, str):
+        _size = len(v.kind.encode("utf-8", "surrogatepass"))
+        if _size < 1 or _size > 136: raise Refusal("bad_value", 0)
+    if isinstance(v.revision, str):
+        _size = len(v.revision.encode("utf-8", "surrogatepass"))
+        if _size < 1 or _size > 128: raise Refusal("bad_value", 0)
+    if isinstance(v.header, str):
+        _size = len(v.header.encode("utf-8", "surrogatepass"))
+        if _size != 0 and (_size < 1 or _size > 64): raise Refusal("bad_value", 0)
+    if not isinstance(v.state, str):
+        raise Refusal("wrong_type", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "name")
+    out += b": "
+    _esc(out, v.name)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "kind")
+    out += b": "
+    _esc(out, v.kind)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "revision")
+    out += b": "
+    _esc(out, v.revision)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "state")
+    out += b": "
+    _esc(out, v.state)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "scope")
+    out += b": "
+    _write_scope(out, v.scope, depth + 1)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "registered_by")
+    out += b": "
+    _write_oa_imported0(out, v.registered_by, depth + 1)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "registered")
+    out += b": "
+    _esc(out, _write_timestamp(v.registered))
+    if v.expires:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "expires")
+        out += b": "
+        _esc(out, _write_timestamp(v.expires))
+    if v.header:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "header")
+        out += b": "
+        _esc(out, v.header)
+    if v.last_applied:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "last_applied")
+        out += b": "
+        _esc(out, _write_timestamp(v.last_applied))
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_store_result_v2(out, v, depth):
+    if v.retry_after_ms is not None and type(v.retry_after_ms) is not int: raise Refusal("wrong_type", 0)
+    if v.retry_after_ms is not None and not (-9223372036854775808 <= v.retry_after_ms <= 9223372036854775807): raise Refusal("number_spelling", 0)
+    if isinstance(v.revision, str):
+        _size = len(v.revision.encode("utf-8", "surrogatepass"))
+        if _size > 128: raise Refusal("bad_value", 0)
+    if v.retry_after_ms is not None:
+        if type(v.retry_after_ms) is not int: raise Refusal("wrong_type", 0)
+        if v.retry_after_ms < 1 or v.retry_after_ms > 86400000: raise Refusal("bad_value", 0)
+    _closed_enum(StoreOutcomeV2, v.outcome)
+    if v.availability_cause is not None:
+        if not isinstance(v.availability_cause, str):
+            raise Refusal("wrong_type", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "outcome")
+    out += b": "
+    _esc(out, v.outcome)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "revision")
+    out += b": "
+    _esc(out, v.revision)
+    if v.current is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "current")
+        out += b": "
+        _write_metadata_v2(out, v.current, depth + 1)
+    if v.availability_cause is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "availability_cause")
+        out += b": "
+        _esc(out, v.availability_cause)
+    if v.unlock_prompt:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "unlock_prompt")
+        out += b": "
+        out += b"true" if v.unlock_prompt else b"false"
+    if v.retry_after_ms is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "retry_after_ms")
+        out += b": "
+        _num(out, v.retry_after_ms)
+    if v.refusal is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "refusal")
+        out += b": "
+        _write_oa_imported1(out, v.refusal, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_rotate_result_v2(out, v, depth):
+    if v.retry_after_ms is not None and type(v.retry_after_ms) is not int: raise Refusal("wrong_type", 0)
+    if v.retry_after_ms is not None and not (-9223372036854775808 <= v.retry_after_ms <= 9223372036854775807): raise Refusal("number_spelling", 0)
+    if isinstance(v.revision, str):
+        _size = len(v.revision.encode("utf-8", "surrogatepass"))
+        if _size > 128: raise Refusal("bad_value", 0)
+    if v.retry_after_ms is not None:
+        if type(v.retry_after_ms) is not int: raise Refusal("wrong_type", 0)
+        if v.retry_after_ms < 1 or v.retry_after_ms > 86400000: raise Refusal("bad_value", 0)
+    _closed_enum(RotateOutcomeV2, v.outcome)
+    if v.availability_cause is not None:
+        if not isinstance(v.availability_cause, str):
+            raise Refusal("wrong_type", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "outcome")
+    out += b": "
+    _esc(out, v.outcome)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "revision")
+    out += b": "
+    _esc(out, v.revision)
+    if v.current is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "current")
+        out += b": "
+        _write_metadata_v2(out, v.current, depth + 1)
+    if v.availability_cause is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "availability_cause")
+        out += b": "
+        _esc(out, v.availability_cause)
+    if v.unlock_prompt:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "unlock_prompt")
+        out += b": "
+        out += b"true" if v.unlock_prompt else b"false"
+    if v.retry_after_ms is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "retry_after_ms")
+        out += b": "
+        _num(out, v.retry_after_ms)
+    if v.refusal is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "refusal")
+        out += b": "
+        _write_oa_imported1(out, v.refusal, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_revoke_result_v2(out, v, depth):
+    if v.retry_after_ms is not None and type(v.retry_after_ms) is not int: raise Refusal("wrong_type", 0)
+    if v.retry_after_ms is not None and not (-9223372036854775808 <= v.retry_after_ms <= 9223372036854775807): raise Refusal("number_spelling", 0)
+    if isinstance(v.revision, str):
+        _size = len(v.revision.encode("utf-8", "surrogatepass"))
+        if _size > 128: raise Refusal("bad_value", 0)
+    if v.retry_after_ms is not None:
+        if type(v.retry_after_ms) is not int: raise Refusal("wrong_type", 0)
+        if v.retry_after_ms < 1 or v.retry_after_ms > 86400000: raise Refusal("bad_value", 0)
+    _closed_enum(RevokeOutcomeV2, v.outcome)
+    if v.availability_cause is not None:
+        if not isinstance(v.availability_cause, str):
+            raise Refusal("wrong_type", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "outcome")
+    out += b": "
+    _esc(out, v.outcome)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "revision")
+    out += b": "
+    _esc(out, v.revision)
+    if v.availability_cause is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "availability_cause")
+        out += b": "
+        _esc(out, v.availability_cause)
+    if v.unlock_prompt:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "unlock_prompt")
+        out += b": "
+        out += b"true" if v.unlock_prompt else b"false"
+    if v.retry_after_ms is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "retry_after_ms")
+        out += b": "
+        _num(out, v.retry_after_ms)
+    if v.refusal is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "refusal")
+        out += b": "
+        _write_oa_imported1(out, v.refusal, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_metadata_page_v2(out, v, depth):
+    if v.retry_after_ms is not None and type(v.retry_after_ms) is not int: raise Refusal("wrong_type", 0)
+    if v.retry_after_ms is not None and not (-9223372036854775808 <= v.retry_after_ms <= 9223372036854775807): raise Refusal("number_spelling", 0)
+    if isinstance(v.records, list):
+        _size = len(v.records)
+        if _size > 64: raise Refusal("bad_value", 0)
+    if isinstance(v.next, str):
+        _size = len(v.next.encode("utf-8", "surrogatepass"))
+        if _size > 256: raise Refusal("bad_value", 0)
+    if v.retry_after_ms is not None:
+        if type(v.retry_after_ms) is not int: raise Refusal("wrong_type", 0)
+        if v.retry_after_ms < 1 or v.retry_after_ms > 86400000: raise Refusal("bad_value", 0)
+    _closed_enum(PageOutcomeV2, v.outcome)
+    if v.availability_cause is not None:
+        if not isinstance(v.availability_cause, str):
+            raise Refusal("wrong_type", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "outcome")
+    out += b": "
+    _esc(out, v.outcome)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "limits")
+    out += b": "
+    _write_limits(out, v.limits, depth + 1)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "records")
+    out += b": "
+    _write_list(out, v.records, depth + 1, _write_metadata_v2)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "next")
+    out += b": "
+    _esc(out, v.next)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "complete")
+    out += b": "
+    out += b"true" if v.complete else b"false"
+    if v.availability_cause is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "availability_cause")
+        out += b": "
+        _esc(out, v.availability_cause)
+    if v.unlock_prompt:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "unlock_prompt")
+        out += b": "
+        out += b"true" if v.unlock_prompt else b"false"
+    if v.retry_after_ms is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "retry_after_ms")
+        out += b": "
+        _num(out, v.retry_after_ms)
+    if v.refusal is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "refusal")
+        out += b": "
+        _write_oa_imported1(out, v.refusal, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_audit_entry_v2(out, v, depth):
+    if isinstance(v.event, str):
+        _size = len(v.event.encode("utf-8", "surrogatepass"))
+        if _size < 1 or _size > 64: raise Refusal("bad_value", 0)
+    if isinstance(v.name, str):
+        _size = len(v.name.encode("utf-8", "surrogatepass"))
+        if _size > 64: raise Refusal("bad_value", 0)
+    if isinstance(v.revision, str):
+        _size = len(v.revision.encode("utf-8", "surrogatepass"))
+        if _size > 128: raise Refusal("bad_value", 0)
+    if isinstance(v.consumer, str):
+        _size = len(v.consumer.encode("utf-8", "surrogatepass"))
+        if _size != 0 and (_size < 1 or _size > 136): raise Refusal("bad_value", 0)
+    if isinstance(v.target, str):
+        _size = len(v.target.encode("utf-8", "surrogatepass"))
+        if _size != 0 and (_size < 1 or _size > 253): raise Refusal("bad_value", 0)
+    if isinstance(v.outcome, str):
+        _size = len(v.outcome.encode("utf-8", "surrogatepass"))
+        if _size != 0 and (_size < 1 or _size > 64): raise Refusal("bad_value", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "sequence")
+    out += b": "
+    _num(out, v.sequence)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "time")
+    out += b": "
+    _esc(out, _write_timestamp(v.time))
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "event")
+    out += b": "
+    _esc(out, v.event)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "name")
+    out += b": "
+    _esc(out, v.name)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "revision")
+    out += b": "
+    _esc(out, v.revision)
+    if v.subject is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "subject")
+        out += b": "
+        _write_oa_imported0(out, v.subject, depth + 1)
+    if v.consumer:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "consumer")
+        out += b": "
+        _esc(out, v.consumer)
+    if v.target:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "target")
+        out += b": "
+        _esc(out, v.target)
+    if v.outcome:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "outcome")
+        out += b": "
+        _esc(out, v.outcome)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_audit_page_v2(out, v, depth):
+    if v.retry_after_ms is not None and type(v.retry_after_ms) is not int: raise Refusal("wrong_type", 0)
+    if v.retry_after_ms is not None and not (-9223372036854775808 <= v.retry_after_ms <= 9223372036854775807): raise Refusal("number_spelling", 0)
+    if isinstance(v.entries, list):
+        _size = len(v.entries)
+        if _size > 256: raise Refusal("bad_value", 0)
+    if isinstance(v.next, str):
+        _size = len(v.next.encode("utf-8", "surrogatepass"))
+        if _size > 256: raise Refusal("bad_value", 0)
+    if v.retry_after_ms is not None:
+        if type(v.retry_after_ms) is not int: raise Refusal("wrong_type", 0)
+        if v.retry_after_ms < 1 or v.retry_after_ms > 86400000: raise Refusal("bad_value", 0)
+    _closed_enum(PageOutcomeV2, v.outcome)
+    if v.availability_cause is not None:
+        if not isinstance(v.availability_cause, str):
+            raise Refusal("wrong_type", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "outcome")
+    out += b": "
+    _esc(out, v.outcome)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "entries")
+    out += b": "
+    _write_list(out, v.entries, depth + 1, _write_audit_entry_v2)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "next")
+    out += b": "
+    _esc(out, v.next)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "at_end")
+    out += b": "
+    out += b"true" if v.at_end else b"false"
+    if v.availability_cause is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "availability_cause")
+        out += b": "
+        _esc(out, v.availability_cause)
+    if v.unlock_prompt:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "unlock_prompt")
+        out += b": "
+        out += b"true" if v.unlock_prompt else b"false"
+    if v.retry_after_ms is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "retry_after_ms")
+        out += b": "
+        _num(out, v.retry_after_ms)
+    if v.refusal is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "refusal")
+        out += b": "
+        _write_oa_imported1(out, v.refusal, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_metadata_read_result_v2(out, v, depth):
+    if v.retry_after_ms is not None and type(v.retry_after_ms) is not int: raise Refusal("wrong_type", 0)
+    if v.retry_after_ms is not None and not (-9223372036854775808 <= v.retry_after_ms <= 9223372036854775807): raise Refusal("number_spelling", 0)
+    if v.retry_after_ms is not None:
+        if type(v.retry_after_ms) is not int: raise Refusal("wrong_type", 0)
+        if v.retry_after_ms < 1 or v.retry_after_ms > 86400000: raise Refusal("bad_value", 0)
+    _closed_enum(MetadataReadOutcomeV2, v.outcome)
+    if v.availability_cause is not None:
+        if not isinstance(v.availability_cause, str):
+            raise Refusal("wrong_type", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "outcome")
+    out += b": "
+    _esc(out, v.outcome)
+    if v.current is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "current")
+        out += b": "
+        _write_metadata_v2(out, v.current, depth + 1)
+    if v.availability_cause is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "availability_cause")
+        out += b": "
+        _esc(out, v.availability_cause)
+    if v.unlock_prompt:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "unlock_prompt")
+        out += b": "
+        out += b"true" if v.unlock_prompt else b"false"
+    if v.retry_after_ms is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "retry_after_ms")
+        out += b": "
+        _num(out, v.retry_after_ms)
+    if v.refusal is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "refusal")
+        out += b": "
+        _write_oa_imported1(out, v.refusal, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_use_v2(out, v, depth):
+    if isinstance(v.consumer, str):
+        _size = len(v.consumer.encode("utf-8", "surrogatepass"))
+        if _size > 136: raise Refusal("bad_value", 0)
+    if isinstance(v.name, str):
+        _size = len(v.name.encode("utf-8", "surrogatepass"))
+        if _size > 64: raise Refusal("bad_value", 0)
+    if isinstance(v.target, str):
+        _size = len(v.target.encode("utf-8", "surrogatepass"))
+        if _size > 253: raise Refusal("bad_value", 0)
+    if isinstance(v.challenge, str):
+        _size = len(v.challenge.encode("utf-8", "surrogatepass"))
+        if _size > 4096: raise Refusal("bad_value", 0)
+    if isinstance(v.resource_profile, str):
+        _size = len(v.resource_profile.encode("utf-8", "surrogatepass"))
+        if _size > 128: raise Refusal("bad_value", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "subject")
+    out += b": "
+    _write_oa_imported0(out, v.subject, depth + 1)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "consumer")
+    out += b": "
+    _esc(out, v.consumer)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "name")
+    out += b": "
+    _esc(out, v.name)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "target")
+    out += b": "
+    _esc(out, v.target)
+    if v.challenge:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "challenge")
+        out += b": "
+        _esc(out, v.challenge)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "resource_profile")
+    out += b": "
+    _esc(out, v.resource_profile)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_check_result_v2(out, v, depth):
+    if v.retry_after_ms is not None and type(v.retry_after_ms) is not int: raise Refusal("wrong_type", 0)
+    if v.retry_after_ms is not None and not (-9223372036854775808 <= v.retry_after_ms <= 9223372036854775807): raise Refusal("number_spelling", 0)
+    if isinstance(v.revision, str):
+        _size = len(v.revision.encode("utf-8", "surrogatepass"))
+        if _size > 128: raise Refusal("bad_value", 0)
+    if v.retry_after_ms is not None:
+        if type(v.retry_after_ms) is not int: raise Refusal("wrong_type", 0)
+        if v.retry_after_ms < 1 or v.retry_after_ms > 86400000: raise Refusal("bad_value", 0)
+    _closed_enum(ApplyOutcome, v.outcome)
+    if v.availability_cause is not None:
+        if not isinstance(v.availability_cause, str):
+            raise Refusal("wrong_type", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "outcome")
+    out += b": "
+    _esc(out, v.outcome)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "revision")
+    out += b": "
+    _esc(out, v.revision)
+    if v.availability_cause is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "availability_cause")
+        out += b": "
+        _esc(out, v.availability_cause)
+    if v.unlock_prompt:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "unlock_prompt")
+        out += b": "
+        out += b"true" if v.unlock_prompt else b"false"
+    if v.retry_after_ms is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "retry_after_ms")
+        out += b": "
+        _num(out, v.retry_after_ms)
+    if v.refusal is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "refusal")
+        out += b": "
+        _write_oa_imported1(out, v.refusal, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_apply_result_v2(out, v, depth):
+    if v.retry_after_ms is not None and type(v.retry_after_ms) is not int: raise Refusal("wrong_type", 0)
+    if v.retry_after_ms is not None and not (-9223372036854775808 <= v.retry_after_ms <= 9223372036854775807): raise Refusal("number_spelling", 0)
+    if isinstance(v.revision, str):
+        _size = len(v.revision.encode("utf-8", "surrogatepass"))
+        if _size > 128: raise Refusal("bad_value", 0)
+    if isinstance(v.headers, dict):
+        _size = len(v.headers)
+        if _size > 8: raise Refusal("bad_value", 0)
+    if isinstance(v.headers, dict):
+        for oa_element in v.headers:
+            if isinstance(oa_element, str):
+                _size = len(oa_element.encode("utf-8", "surrogatepass"))
+                if _size < 1 or _size > 64: raise Refusal("bad_value", 0)
+    if isinstance(v.headers, dict):
+        for oa_element in v.headers.values():
+            if isinstance(oa_element, str):
+                _size = len(oa_element.encode("utf-8", "surrogatepass"))
+                if _size < 1 or _size > 8192: raise Refusal("bad_value", 0)
+    if v.retry_after_ms is not None:
+        if type(v.retry_after_ms) is not int: raise Refusal("wrong_type", 0)
+        if v.retry_after_ms < 1 or v.retry_after_ms > 86400000: raise Refusal("bad_value", 0)
+    _closed_enum(ApplyOutcome, v.outcome)
+    if v.availability_cause is not None:
+        if not isinstance(v.availability_cause, str):
+            raise Refusal("wrong_type", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "outcome")
+    out += b": "
+    _esc(out, v.outcome)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "revision")
+    out += b": "
+    _esc(out, v.revision)
+    if v.headers:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "headers")
+        out += b": "
+        _strmap(out, v.headers, depth + 1)
+    if v.availability_cause is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "availability_cause")
+        out += b": "
+        _esc(out, v.availability_cause)
+    if v.unlock_prompt:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "unlock_prompt")
+        out += b": "
+        out += b"true" if v.unlock_prompt else b"false"
+    if v.retry_after_ms is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "retry_after_ms")
+        out += b": "
+        _num(out, v.retry_after_ms)
+    if v.refusal is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "refusal")
+        out += b": "
+        _write_oa_imported1(out, v.refusal, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_secret_read_result_v2(out, v, depth):
+    if v.retry_after_ms is not None and type(v.retry_after_ms) is not int: raise Refusal("wrong_type", 0)
+    if v.retry_after_ms is not None and not (-9223372036854775808 <= v.retry_after_ms <= 9223372036854775807): raise Refusal("number_spelling", 0)
+    if v.retry_after_ms is not None:
+        if type(v.retry_after_ms) is not int: raise Refusal("wrong_type", 0)
+        if v.retry_after_ms < 1 or v.retry_after_ms > 86400000: raise Refusal("bad_value", 0)
+    _closed_enum(SecretReadOutcomeV2, v.outcome)
+    if v.availability_cause is not None:
+        if not isinstance(v.availability_cause, str):
+            raise Refusal("wrong_type", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "outcome")
+    out += b": "
+    _esc(out, v.outcome)
+    if v.value is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "value")
+        out += b": "
+        _write_secret_value(out, v.value, depth + 1)
+    if v.availability_cause is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "availability_cause")
+        out += b": "
+        _esc(out, v.availability_cause)
+    if v.unlock_prompt:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "unlock_prompt")
+        out += b": "
+        out += b"true" if v.unlock_prompt else b"false"
+    if v.retry_after_ms is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "retry_after_ms")
+        out += b": "
+        _num(out, v.retry_after_ms)
+    if v.refusal is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "refusal")
+        out += b": "
+        _write_oa_imported1(out, v.refusal, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_wrap_key_result(out, v, depth):
+    if isinstance(v.wrapped, (bytes, bytearray, type(None))):
+        _size = len(v.wrapped or b"")
+        if _size != 0 and (_size < 1 or _size > 128): raise Refusal("bad_value", 0)
+    _closed_enum(WrapKeyOutcome, v.outcome)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "outcome")
+    out += b": "
+    _esc(out, v.outcome)
+    if v.wrapped is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "wrapped")
+        out += b": "
+        _esc(out, _encode_binary(v.wrapped))
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_unwrap_key_result(out, v, depth):
+    if isinstance(v.key, (bytes, bytearray, type(None))):
+        _size = len(v.key or b"")
+        if _size != 0 and (_size < 32 or _size > 32): raise Refusal("bad_value", 0)
+    _closed_enum(UnwrapKeyOutcome, v.outcome)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "outcome")
+    out += b": "
+    _esc(out, v.outcome)
+    if v.key is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "key")
+        out += b": "
+        _esc(out, _encode_binary(v.key))
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
 def _write_oa_holder_store_arguments(out, v, depth):
     out += b"{"
     out += b"\n"
@@ -1507,7 +2827,249 @@ def _write_oa_scoped_applier_apply_arguments(out, v, depth):
     out += b"}"
 
 
+def _write_oa_manager_store_arguments(out, v, depth):
+    if isinstance(v.expected_revision, str):
+        _size = len(v.expected_revision.encode("utf-8", "surrogatepass"))
+        if _size > 128: raise Refusal("bad_value", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "expected_revision")
+    out += b": "
+    _esc(out, v.expected_revision)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "registration")
+    out += b": "
+    _write_registration(out, v.registration, depth + 1)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "wait_ms")
+    out += b": "
+    _num(out, v.wait_ms)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_manager_rotate_arguments(out, v, depth):
+    if isinstance(v.expected_revision, str):
+        _size = len(v.expected_revision.encode("utf-8", "surrogatepass"))
+        if _size > 128: raise Refusal("bad_value", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "expected_revision")
+    out += b": "
+    _esc(out, v.expected_revision)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "rotation")
+    out += b": "
+    _write_rotation(out, v.rotation, depth + 1)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "wait_ms")
+    out += b": "
+    _num(out, v.wait_ms)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_manager_revoke_arguments(out, v, depth):
+    if isinstance(v.expected_revision, str):
+        _size = len(v.expected_revision.encode("utf-8", "surrogatepass"))
+        if _size > 128: raise Refusal("bad_value", 0)
+    if isinstance(v.name, str):
+        _size = len(v.name.encode("utf-8", "surrogatepass"))
+        if _size > 64: raise Refusal("bad_value", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "expected_revision")
+    out += b": "
+    _esc(out, v.expected_revision)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "name")
+    out += b": "
+    _esc(out, v.name)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_manager_metadata_arguments(out, v, depth):
+    if isinstance(v.name, str):
+        _size = len(v.name.encode("utf-8", "surrogatepass"))
+        if _size > 64: raise Refusal("bad_value", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "name")
+    out += b": "
+    _esc(out, v.name)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_manager_list_arguments(out, v, depth):
+    if isinstance(v.cursor, str):
+        _size = len(v.cursor.encode("utf-8", "surrogatepass"))
+        if _size > 256: raise Refusal("bad_value", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "cursor")
+    out += b": "
+    _esc(out, v.cursor)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "limit")
+    out += b": "
+    _num(out, v.limit)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_manager_audit_arguments(out, v, depth):
+    if isinstance(v.cursor, str):
+        _size = len(v.cursor.encode("utf-8", "surrogatepass"))
+        if _size > 256: raise Refusal("bad_value", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "cursor")
+    out += b": "
+    _esc(out, v.cursor)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "max_entries")
+    out += b": "
+    _num(out, v.max_entries)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_applier_v3_check_arguments(out, v, depth):
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "usage")
+    out += b": "
+    _write_use_v2(out, v.usage, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_applier_v3_apply_arguments(out, v, depth):
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "usage")
+    out += b": "
+    _write_use_v2(out, v.usage, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_secret_reader_v2_read_arguments(out, v, depth):
+    if isinstance(v.name, str):
+        _size = len(v.name.encode("utf-8", "surrogatepass"))
+        if _size > 64: raise Refusal("bad_value", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "name")
+    out += b": "
+    _esc(out, v.name)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_wrap_wrap_key_arguments(out, v, depth):
+    if isinstance(v.scope, str):
+        _size = len(v.scope.encode("utf-8", "surrogatepass"))
+        if _size < 1 or _size > 256: raise Refusal("bad_value", 0)
+    if isinstance(v.key, (bytes, bytearray)):
+        _size = len(v.key)
+        if _size < 32 or _size > 32: raise Refusal("bad_value", 0)
+    if isinstance(v.aad, (bytes, bytearray)):
+        _size = len(v.aad)
+        if _size > 1024: raise Refusal("bad_value", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "scope")
+    out += b": "
+    _esc(out, v.scope)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "key")
+    out += b": "
+    _esc(out, _encode_binary(v.key))
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "aad")
+    out += b": "
+    _esc(out, _encode_binary(v.aad))
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_wrap_unwrap_key_arguments(out, v, depth):
+    if isinstance(v.scope, str):
+        _size = len(v.scope.encode("utf-8", "surrogatepass"))
+        if _size < 1 or _size > 256: raise Refusal("bad_value", 0)
+    if isinstance(v.wrapped, (bytes, bytearray)):
+        _size = len(v.wrapped)
+        if _size < 1 or _size > 128: raise Refusal("bad_value", 0)
+    if isinstance(v.aad, (bytes, bytearray)):
+        _size = len(v.aad)
+        if _size > 1024: raise Refusal("bad_value", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "scope")
+    out += b": "
+    _esc(out, v.scope)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "wrapped")
+    out += b": "
+    _esc(out, _encode_binary(v.wrapped))
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "aad")
+    out += b": "
+    _esc(out, _encode_binary(v.aad))
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
 def _write_oa_service_frame(out, v, depth):
+    if v.timeout_ms is not None and type(v.timeout_ms) is not int: raise Refusal("wrong_type", 0)
+    if v.timeout_ms is not None and not (-9223372036854775808 <= v.timeout_ms <= 9223372036854775807): raise Refusal("number_spelling", 0)
     out += b"{"
     out += b"\n"
     _pad(out, depth + 1)
@@ -1532,6 +3094,13 @@ def _write_oa_service_frame(out, v, depth):
     _esc(out, "arguments")
     out += b": "
     out += v.arguments.encode("utf-8") if isinstance(v.arguments, str) else v.arguments
+    if v.timeout_ms is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "timeout_ms")
+        out += b": "
+        _num(out, v.timeout_ms)
     out += b"\n"
     _pad(out, depth)
     out += b"}"
@@ -1759,11 +3328,140 @@ def _write_oa_scoped_applier_apply_result(out, v, depth):
     out += b"}"
 
 
-def encode(v):
-    out = bytearray()
-    _write_registration(out, v, 0)
+def _write_oa_manager_store_result(out, v, depth):
+    out += b"{"
     out += b"\n"
-    return bytes(out)
+    _pad(out, depth + 1)
+    _esc(out, "value")
+    out += b": "
+    _write_store_result_v2(out, v.value, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_manager_rotate_result(out, v, depth):
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "value")
+    out += b": "
+    _write_rotate_result_v2(out, v.value, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_manager_revoke_result(out, v, depth):
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "value")
+    out += b": "
+    _write_revoke_result_v2(out, v.value, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_manager_metadata_result(out, v, depth):
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "value")
+    out += b": "
+    _write_metadata_read_result_v2(out, v.value, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_manager_list_result(out, v, depth):
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "value")
+    out += b": "
+    _write_metadata_page_v2(out, v.value, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_manager_audit_result(out, v, depth):
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "value")
+    out += b": "
+    _write_audit_page_v2(out, v.value, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_applier_v3_check_result(out, v, depth):
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "value")
+    out += b": "
+    _write_check_result_v2(out, v.value, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_applier_v3_apply_result(out, v, depth):
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "value")
+    out += b": "
+    _write_apply_result_v2(out, v.value, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_secret_reader_v2_read_result(out, v, depth):
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "value")
+    out += b": "
+    _write_secret_read_result_v2(out, v.value, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_wrap_wrap_key_result(out, v, depth):
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "value")
+    out += b": "
+    _write_wrap_key_result(out, v.value, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_wrap_unwrap_key_result(out, v, depth):
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "value")
+    out += b": "
+    _write_unwrap_key_result(out, v.value, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def encode(v):
+    return encode_registration(v)
 
 
 _QUOTE, _BACKSLASH, _COLON, _COMMA = 0x22, 0x5C, 0x3A, 0x2C
@@ -3285,6 +4983,1080 @@ def _read_metadata_read_result(r):
     return v
 
 
+def _read_metadata_v2(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = MetadataV2()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "name":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.name = r.string()
+            elif key == "kind":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.kind = r.string()
+            elif key == "revision":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.revision = r.string()
+            elif key == "state":
+                if seen & 8:
+                    raise r.refuse("duplicate_field")
+                seen |= 8
+                v.state = r.string()
+            elif key == "scope":
+                if seen & 16:
+                    raise r.refuse("duplicate_field")
+                seen |= 16
+                v.scope = _read_scope(r)
+            elif key == "registered_by":
+                if seen & 32:
+                    raise r.refuse("duplicate_field")
+                seen |= 32
+                v.registered_by = _read_oa_imported0(r)
+            elif key == "registered":
+                if seen & 64:
+                    raise r.refuse("duplicate_field")
+                seen |= 64
+                v.registered = _read_timestamp(r)
+            elif key == "expires":
+                if seen & 128:
+                    raise r.refuse("duplicate_field")
+                seen |= 128
+                v.expires = _read_timestamp(r)
+            elif key == "header":
+                if seen & 256:
+                    raise r.refuse("duplicate_field")
+                seen |= 256
+                v.header = r.string()
+            elif key == "last_applied":
+                if seen & 512:
+                    raise r.refuse("duplicate_field")
+                seen |= 512
+                v.last_applied = _read_timestamp(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 127 != 127:
+        raise r.refuse("missing_field")
+    _size = len(v.name.encode("utf-8", "surrogatepass"))
+    if _size < 1 or _size > 64: raise r.refuse("bad_value")
+    _size = len(v.kind.encode("utf-8", "surrogatepass"))
+    if _size < 1 or _size > 136: raise r.refuse("bad_value")
+    _size = len(v.revision.encode("utf-8", "surrogatepass"))
+    if _size < 1 or _size > 128: raise r.refuse("bad_value")
+    _size = len(v.header.encode("utf-8", "surrogatepass"))
+    if _size != 0 and (_size < 1 or _size > 64): raise r.refuse("bad_value")
+    v.state = _open_enum(State, v.state)
+    return v
+
+
+def _read_store_result_v2(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = StoreResultV2()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "outcome":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.outcome = r.string()
+            elif key == "revision":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.revision = r.string()
+            elif key == "current":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.current = _read_metadata_v2(r)
+            elif key == "availability_cause":
+                if seen & 8:
+                    raise r.refuse("duplicate_field")
+                seen |= 8
+                v.availability_cause = r.string()
+            elif key == "unlock_prompt":
+                if seen & 16:
+                    raise r.refuse("duplicate_field")
+                seen |= 16
+                v.unlock_prompt = r.boolean()
+            elif key == "retry_after_ms":
+                if seen & 32:
+                    raise r.refuse("duplicate_field")
+                seen |= 32
+                v.retry_after_ms = r.integer(-9223372036854775808, 9223372036854775807)
+            elif key == "refusal":
+                if seen & 64:
+                    raise r.refuse("duplicate_field")
+                seen |= 64
+                v.refusal = _read_oa_imported1(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 3 != 3:
+        raise r.refuse("missing_field")
+    _size = len(v.revision.encode("utf-8", "surrogatepass"))
+    if _size > 128: raise r.refuse("bad_value")
+    if v.retry_after_ms is not None:
+        if v.retry_after_ms < 1 or v.retry_after_ms > 86400000: raise r.refuse("bad_value")
+    try:
+        v.outcome = StoreOutcomeV2(v.outcome)
+    except ValueError:
+        raise r.refuse("bad_enum") from None
+    if v.availability_cause is not None:
+        v.availability_cause = _open_enum(AvailabilityCause, v.availability_cause)
+    return v
+
+
+def _read_rotate_result_v2(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = RotateResultV2()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "outcome":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.outcome = r.string()
+            elif key == "revision":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.revision = r.string()
+            elif key == "current":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.current = _read_metadata_v2(r)
+            elif key == "availability_cause":
+                if seen & 8:
+                    raise r.refuse("duplicate_field")
+                seen |= 8
+                v.availability_cause = r.string()
+            elif key == "unlock_prompt":
+                if seen & 16:
+                    raise r.refuse("duplicate_field")
+                seen |= 16
+                v.unlock_prompt = r.boolean()
+            elif key == "retry_after_ms":
+                if seen & 32:
+                    raise r.refuse("duplicate_field")
+                seen |= 32
+                v.retry_after_ms = r.integer(-9223372036854775808, 9223372036854775807)
+            elif key == "refusal":
+                if seen & 64:
+                    raise r.refuse("duplicate_field")
+                seen |= 64
+                v.refusal = _read_oa_imported1(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 3 != 3:
+        raise r.refuse("missing_field")
+    _size = len(v.revision.encode("utf-8", "surrogatepass"))
+    if _size > 128: raise r.refuse("bad_value")
+    if v.retry_after_ms is not None:
+        if v.retry_after_ms < 1 or v.retry_after_ms > 86400000: raise r.refuse("bad_value")
+    try:
+        v.outcome = RotateOutcomeV2(v.outcome)
+    except ValueError:
+        raise r.refuse("bad_enum") from None
+    if v.availability_cause is not None:
+        v.availability_cause = _open_enum(AvailabilityCause, v.availability_cause)
+    return v
+
+
+def _read_revoke_result_v2(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = RevokeResultV2()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "outcome":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.outcome = r.string()
+            elif key == "revision":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.revision = r.string()
+            elif key == "availability_cause":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.availability_cause = r.string()
+            elif key == "unlock_prompt":
+                if seen & 8:
+                    raise r.refuse("duplicate_field")
+                seen |= 8
+                v.unlock_prompt = r.boolean()
+            elif key == "retry_after_ms":
+                if seen & 16:
+                    raise r.refuse("duplicate_field")
+                seen |= 16
+                v.retry_after_ms = r.integer(-9223372036854775808, 9223372036854775807)
+            elif key == "refusal":
+                if seen & 32:
+                    raise r.refuse("duplicate_field")
+                seen |= 32
+                v.refusal = _read_oa_imported1(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 3 != 3:
+        raise r.refuse("missing_field")
+    _size = len(v.revision.encode("utf-8", "surrogatepass"))
+    if _size > 128: raise r.refuse("bad_value")
+    if v.retry_after_ms is not None:
+        if v.retry_after_ms < 1 or v.retry_after_ms > 86400000: raise r.refuse("bad_value")
+    try:
+        v.outcome = RevokeOutcomeV2(v.outcome)
+    except ValueError:
+        raise r.refuse("bad_enum") from None
+    if v.availability_cause is not None:
+        v.availability_cause = _open_enum(AvailabilityCause, v.availability_cause)
+    return v
+
+
+def _read_metadata_page_v2(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = MetadataPageV2()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "outcome":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.outcome = r.string()
+            elif key == "limits":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.limits = _read_limits(r)
+            elif key == "records":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.records = _read_list(r, _read_metadata_v2)
+            elif key == "next":
+                if seen & 8:
+                    raise r.refuse("duplicate_field")
+                seen |= 8
+                v.next = r.string()
+            elif key == "complete":
+                if seen & 16:
+                    raise r.refuse("duplicate_field")
+                seen |= 16
+                v.complete = r.boolean()
+            elif key == "availability_cause":
+                if seen & 32:
+                    raise r.refuse("duplicate_field")
+                seen |= 32
+                v.availability_cause = r.string()
+            elif key == "unlock_prompt":
+                if seen & 64:
+                    raise r.refuse("duplicate_field")
+                seen |= 64
+                v.unlock_prompt = r.boolean()
+            elif key == "retry_after_ms":
+                if seen & 128:
+                    raise r.refuse("duplicate_field")
+                seen |= 128
+                v.retry_after_ms = r.integer(-9223372036854775808, 9223372036854775807)
+            elif key == "refusal":
+                if seen & 256:
+                    raise r.refuse("duplicate_field")
+                seen |= 256
+                v.refusal = _read_oa_imported1(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 31 != 31:
+        raise r.refuse("missing_field")
+    _size = len(v.records)
+    if _size > 64: raise r.refuse("bad_value")
+    _size = len(v.next.encode("utf-8", "surrogatepass"))
+    if _size > 256: raise r.refuse("bad_value")
+    if v.retry_after_ms is not None:
+        if v.retry_after_ms < 1 or v.retry_after_ms > 86400000: raise r.refuse("bad_value")
+    try:
+        v.outcome = PageOutcomeV2(v.outcome)
+    except ValueError:
+        raise r.refuse("bad_enum") from None
+    if v.availability_cause is not None:
+        v.availability_cause = _open_enum(AvailabilityCause, v.availability_cause)
+    return v
+
+
+def _read_audit_entry_v2(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = AuditEntryV2()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "sequence":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.sequence = r.integer(-9223372036854775808, 9223372036854775807)
+            elif key == "time":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.time = _read_timestamp(r)
+            elif key == "event":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.event = r.string()
+            elif key == "name":
+                if seen & 8:
+                    raise r.refuse("duplicate_field")
+                seen |= 8
+                v.name = r.string()
+            elif key == "revision":
+                if seen & 16:
+                    raise r.refuse("duplicate_field")
+                seen |= 16
+                v.revision = r.string()
+            elif key == "subject":
+                if seen & 32:
+                    raise r.refuse("duplicate_field")
+                seen |= 32
+                v.subject = _read_oa_imported0(r)
+            elif key == "consumer":
+                if seen & 64:
+                    raise r.refuse("duplicate_field")
+                seen |= 64
+                v.consumer = r.string()
+            elif key == "target":
+                if seen & 128:
+                    raise r.refuse("duplicate_field")
+                seen |= 128
+                v.target = r.string()
+            elif key == "outcome":
+                if seen & 256:
+                    raise r.refuse("duplicate_field")
+                seen |= 256
+                v.outcome = r.string()
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 31 != 31:
+        raise r.refuse("missing_field")
+    _size = len(v.event.encode("utf-8", "surrogatepass"))
+    if _size < 1 or _size > 64: raise r.refuse("bad_value")
+    _size = len(v.name.encode("utf-8", "surrogatepass"))
+    if _size > 64: raise r.refuse("bad_value")
+    _size = len(v.revision.encode("utf-8", "surrogatepass"))
+    if _size > 128: raise r.refuse("bad_value")
+    _size = len(v.consumer.encode("utf-8", "surrogatepass"))
+    if _size != 0 and (_size < 1 or _size > 136): raise r.refuse("bad_value")
+    _size = len(v.target.encode("utf-8", "surrogatepass"))
+    if _size != 0 and (_size < 1 or _size > 253): raise r.refuse("bad_value")
+    _size = len(v.outcome.encode("utf-8", "surrogatepass"))
+    if _size != 0 and (_size < 1 or _size > 64): raise r.refuse("bad_value")
+    return v
+
+
+def _read_audit_page_v2(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = AuditPageV2()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "outcome":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.outcome = r.string()
+            elif key == "entries":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.entries = _read_list(r, _read_audit_entry_v2)
+            elif key == "next":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.next = r.string()
+            elif key == "at_end":
+                if seen & 8:
+                    raise r.refuse("duplicate_field")
+                seen |= 8
+                v.at_end = r.boolean()
+            elif key == "availability_cause":
+                if seen & 16:
+                    raise r.refuse("duplicate_field")
+                seen |= 16
+                v.availability_cause = r.string()
+            elif key == "unlock_prompt":
+                if seen & 32:
+                    raise r.refuse("duplicate_field")
+                seen |= 32
+                v.unlock_prompt = r.boolean()
+            elif key == "retry_after_ms":
+                if seen & 64:
+                    raise r.refuse("duplicate_field")
+                seen |= 64
+                v.retry_after_ms = r.integer(-9223372036854775808, 9223372036854775807)
+            elif key == "refusal":
+                if seen & 128:
+                    raise r.refuse("duplicate_field")
+                seen |= 128
+                v.refusal = _read_oa_imported1(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 15 != 15:
+        raise r.refuse("missing_field")
+    _size = len(v.entries)
+    if _size > 256: raise r.refuse("bad_value")
+    _size = len(v.next.encode("utf-8", "surrogatepass"))
+    if _size > 256: raise r.refuse("bad_value")
+    if v.retry_after_ms is not None:
+        if v.retry_after_ms < 1 or v.retry_after_ms > 86400000: raise r.refuse("bad_value")
+    try:
+        v.outcome = PageOutcomeV2(v.outcome)
+    except ValueError:
+        raise r.refuse("bad_enum") from None
+    if v.availability_cause is not None:
+        v.availability_cause = _open_enum(AvailabilityCause, v.availability_cause)
+    return v
+
+
+def _read_metadata_read_result_v2(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = MetadataReadResultV2()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "outcome":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.outcome = r.string()
+            elif key == "current":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.current = _read_metadata_v2(r)
+            elif key == "availability_cause":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.availability_cause = r.string()
+            elif key == "unlock_prompt":
+                if seen & 8:
+                    raise r.refuse("duplicate_field")
+                seen |= 8
+                v.unlock_prompt = r.boolean()
+            elif key == "retry_after_ms":
+                if seen & 16:
+                    raise r.refuse("duplicate_field")
+                seen |= 16
+                v.retry_after_ms = r.integer(-9223372036854775808, 9223372036854775807)
+            elif key == "refusal":
+                if seen & 32:
+                    raise r.refuse("duplicate_field")
+                seen |= 32
+                v.refusal = _read_oa_imported1(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    if v.retry_after_ms is not None:
+        if v.retry_after_ms < 1 or v.retry_after_ms > 86400000: raise r.refuse("bad_value")
+    try:
+        v.outcome = MetadataReadOutcomeV2(v.outcome)
+    except ValueError:
+        raise r.refuse("bad_enum") from None
+    if v.availability_cause is not None:
+        v.availability_cause = _open_enum(AvailabilityCause, v.availability_cause)
+    return v
+
+
+def _read_use_v2(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = UseV2()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "subject":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.subject = _read_oa_imported0(r)
+            elif key == "consumer":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.consumer = r.string()
+            elif key == "name":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.name = r.string()
+            elif key == "target":
+                if seen & 8:
+                    raise r.refuse("duplicate_field")
+                seen |= 8
+                v.target = r.string()
+            elif key == "challenge":
+                if seen & 16:
+                    raise r.refuse("duplicate_field")
+                seen |= 16
+                v.challenge = r.string()
+            elif key == "resource_profile":
+                if seen & 32:
+                    raise r.refuse("duplicate_field")
+                seen |= 32
+                v.resource_profile = r.string()
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 47 != 47:
+        raise r.refuse("missing_field")
+    _size = len(v.consumer.encode("utf-8", "surrogatepass"))
+    if _size > 136: raise r.refuse("bad_value")
+    _size = len(v.name.encode("utf-8", "surrogatepass"))
+    if _size > 64: raise r.refuse("bad_value")
+    _size = len(v.target.encode("utf-8", "surrogatepass"))
+    if _size > 253: raise r.refuse("bad_value")
+    _size = len(v.challenge.encode("utf-8", "surrogatepass"))
+    if _size > 4096: raise r.refuse("bad_value")
+    _size = len(v.resource_profile.encode("utf-8", "surrogatepass"))
+    if _size > 128: raise r.refuse("bad_value")
+    return v
+
+
+def _read_check_result_v2(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = CheckResultV2()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "outcome":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.outcome = r.string()
+            elif key == "revision":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.revision = r.string()
+            elif key == "availability_cause":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.availability_cause = r.string()
+            elif key == "unlock_prompt":
+                if seen & 8:
+                    raise r.refuse("duplicate_field")
+                seen |= 8
+                v.unlock_prompt = r.boolean()
+            elif key == "retry_after_ms":
+                if seen & 16:
+                    raise r.refuse("duplicate_field")
+                seen |= 16
+                v.retry_after_ms = r.integer(-9223372036854775808, 9223372036854775807)
+            elif key == "refusal":
+                if seen & 32:
+                    raise r.refuse("duplicate_field")
+                seen |= 32
+                v.refusal = _read_oa_imported1(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 3 != 3:
+        raise r.refuse("missing_field")
+    _size = len(v.revision.encode("utf-8", "surrogatepass"))
+    if _size > 128: raise r.refuse("bad_value")
+    if v.retry_after_ms is not None:
+        if v.retry_after_ms < 1 or v.retry_after_ms > 86400000: raise r.refuse("bad_value")
+    try:
+        v.outcome = ApplyOutcome(v.outcome)
+    except ValueError:
+        raise r.refuse("bad_enum") from None
+    if v.availability_cause is not None:
+        v.availability_cause = _open_enum(AvailabilityCause, v.availability_cause)
+    return v
+
+
+def _read_apply_result_v2(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = ApplyResultV2()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "outcome":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.outcome = r.string()
+            elif key == "revision":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.revision = r.string()
+            elif key == "headers":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.headers = r.str_map()
+            elif key == "availability_cause":
+                if seen & 8:
+                    raise r.refuse("duplicate_field")
+                seen |= 8
+                v.availability_cause = r.string()
+            elif key == "unlock_prompt":
+                if seen & 16:
+                    raise r.refuse("duplicate_field")
+                seen |= 16
+                v.unlock_prompt = r.boolean()
+            elif key == "retry_after_ms":
+                if seen & 32:
+                    raise r.refuse("duplicate_field")
+                seen |= 32
+                v.retry_after_ms = r.integer(-9223372036854775808, 9223372036854775807)
+            elif key == "refusal":
+                if seen & 64:
+                    raise r.refuse("duplicate_field")
+                seen |= 64
+                v.refusal = _read_oa_imported1(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 3 != 3:
+        raise r.refuse("missing_field")
+    _size = len(v.revision.encode("utf-8", "surrogatepass"))
+    if _size > 128: raise r.refuse("bad_value")
+    _size = len(v.headers)
+    if _size > 8: raise r.refuse("bad_value")
+    if isinstance(v.headers, dict):
+        for oa_element in v.headers:
+            _size = len(oa_element.encode("utf-8", "surrogatepass"))
+            if _size < 1 or _size > 64: raise r.refuse("bad_value")
+    if isinstance(v.headers, dict):
+        for oa_element in v.headers.values():
+            _size = len(oa_element.encode("utf-8", "surrogatepass"))
+            if _size < 1 or _size > 8192: raise r.refuse("bad_value")
+    if v.retry_after_ms is not None:
+        if v.retry_after_ms < 1 or v.retry_after_ms > 86400000: raise r.refuse("bad_value")
+    try:
+        v.outcome = ApplyOutcome(v.outcome)
+    except ValueError:
+        raise r.refuse("bad_enum") from None
+    if v.availability_cause is not None:
+        v.availability_cause = _open_enum(AvailabilityCause, v.availability_cause)
+    return v
+
+
+def _read_secret_read_result_v2(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = SecretReadResultV2()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "outcome":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.outcome = r.string()
+            elif key == "value":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.value = _read_secret_value(r)
+            elif key == "availability_cause":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.availability_cause = r.string()
+            elif key == "unlock_prompt":
+                if seen & 8:
+                    raise r.refuse("duplicate_field")
+                seen |= 8
+                v.unlock_prompt = r.boolean()
+            elif key == "retry_after_ms":
+                if seen & 16:
+                    raise r.refuse("duplicate_field")
+                seen |= 16
+                v.retry_after_ms = r.integer(-9223372036854775808, 9223372036854775807)
+            elif key == "refusal":
+                if seen & 32:
+                    raise r.refuse("duplicate_field")
+                seen |= 32
+                v.refusal = _read_oa_imported1(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    if v.retry_after_ms is not None:
+        if v.retry_after_ms < 1 or v.retry_after_ms > 86400000: raise r.refuse("bad_value")
+    try:
+        v.outcome = SecretReadOutcomeV2(v.outcome)
+    except ValueError:
+        raise r.refuse("bad_enum") from None
+    if v.availability_cause is not None:
+        v.availability_cause = _open_enum(AvailabilityCause, v.availability_cause)
+    return v
+
+
+def _read_wrap_key_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = WrapKeyResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "outcome":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.outcome = r.string()
+            elif key == "wrapped":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.wrapped = _decode_binary(r.string())
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    _size = len(v.wrapped or b"")
+    if _size != 0 and (_size < 1 or _size > 128): raise r.refuse("bad_value")
+    try:
+        v.outcome = WrapKeyOutcome(v.outcome)
+    except ValueError:
+        raise r.refuse("bad_enum") from None
+    return v
+
+
+def _read_unwrap_key_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = UnwrapKeyResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "outcome":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.outcome = r.string()
+            elif key == "key":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.key = _decode_binary(r.string())
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    _size = len(v.key or b"")
+    if _size != 0 and (_size < 32 or _size > 32): raise r.refuse("bad_value")
+    try:
+        v.outcome = UnwrapKeyOutcome(v.outcome)
+    except ValueError:
+        raise r.refuse("bad_enum") from None
+    return v
+
+
 def _read_oa_holder_store_arguments(r):
     if r.at() != _LBRACE:
         raise r.refuse("wrong_type")
@@ -3871,6 +6643,518 @@ def _read_oa_scoped_applier_apply_arguments(r):
     return v
 
 
+def _read_oa_manager_store_arguments(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _ManagerStoreArguments()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "expected_revision":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.expected_revision = r.string()
+            elif key == "registration":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.registration = _read_registration(r)
+            elif key == "wait_ms":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.wait_ms = r.integer(-9223372036854775808, 9223372036854775807)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 7 != 7:
+        raise r.refuse("missing_field")
+    _size = len(v.expected_revision.encode("utf-8", "surrogatepass"))
+    if _size > 128: raise r.refuse("bad_value")
+    return v
+
+
+def _read_oa_manager_rotate_arguments(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _ManagerRotateArguments()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "expected_revision":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.expected_revision = r.string()
+            elif key == "rotation":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.rotation = _read_rotation(r)
+            elif key == "wait_ms":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.wait_ms = r.integer(-9223372036854775808, 9223372036854775807)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 7 != 7:
+        raise r.refuse("missing_field")
+    _size = len(v.expected_revision.encode("utf-8", "surrogatepass"))
+    if _size > 128: raise r.refuse("bad_value")
+    return v
+
+
+def _read_oa_manager_revoke_arguments(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _ManagerRevokeArguments()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "expected_revision":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.expected_revision = r.string()
+            elif key == "name":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.name = r.string()
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 3 != 3:
+        raise r.refuse("missing_field")
+    _size = len(v.expected_revision.encode("utf-8", "surrogatepass"))
+    if _size > 128: raise r.refuse("bad_value")
+    _size = len(v.name.encode("utf-8", "surrogatepass"))
+    if _size > 64: raise r.refuse("bad_value")
+    return v
+
+
+def _read_oa_manager_metadata_arguments(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _ManagerMetadataArguments()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "name":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.name = r.string()
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    _size = len(v.name.encode("utf-8", "surrogatepass"))
+    if _size > 64: raise r.refuse("bad_value")
+    return v
+
+
+def _read_oa_manager_list_arguments(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _ManagerListArguments()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "cursor":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.cursor = r.string()
+            elif key == "limit":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.limit = r.integer(-9223372036854775808, 9223372036854775807)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 3 != 3:
+        raise r.refuse("missing_field")
+    _size = len(v.cursor.encode("utf-8", "surrogatepass"))
+    if _size > 256: raise r.refuse("bad_value")
+    return v
+
+
+def _read_oa_manager_audit_arguments(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _ManagerAuditArguments()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "cursor":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.cursor = r.string()
+            elif key == "max_entries":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.max_entries = r.integer(-9223372036854775808, 9223372036854775807)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 3 != 3:
+        raise r.refuse("missing_field")
+    _size = len(v.cursor.encode("utf-8", "surrogatepass"))
+    if _size > 256: raise r.refuse("bad_value")
+    return v
+
+
+def _read_oa_applier_v3_check_arguments(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _ApplierV3CheckArguments()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "usage":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.usage = _read_use_v2(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
+def _read_oa_applier_v3_apply_arguments(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _ApplierV3ApplyArguments()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "usage":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.usage = _read_use_v2(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
+def _read_oa_secret_reader_v2_read_arguments(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _SecretReaderV2ReadArguments()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "name":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.name = r.string()
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    _size = len(v.name.encode("utf-8", "surrogatepass"))
+    if _size > 64: raise r.refuse("bad_value")
+    return v
+
+
+def _read_oa_wrap_wrap_key_arguments(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _WrapWrapKeyArguments()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "scope":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.scope = r.string()
+            elif key == "key":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.key = _decode_binary(r.string())
+            elif key == "aad":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.aad = _decode_binary(r.string())
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 7 != 7:
+        raise r.refuse("missing_field")
+    _size = len(v.scope.encode("utf-8", "surrogatepass"))
+    if _size < 1 or _size > 256: raise r.refuse("bad_value")
+    _size = len(v.key)
+    if _size < 32 or _size > 32: raise r.refuse("bad_value")
+    _size = len(v.aad)
+    if _size > 1024: raise r.refuse("bad_value")
+    return v
+
+
+def _read_oa_wrap_unwrap_key_arguments(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _WrapUnwrapKeyArguments()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "scope":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.scope = r.string()
+            elif key == "wrapped":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.wrapped = _decode_binary(r.string())
+            elif key == "aad":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.aad = _decode_binary(r.string())
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 7 != 7:
+        raise r.refuse("missing_field")
+    _size = len(v.scope.encode("utf-8", "surrogatepass"))
+    if _size < 1 or _size > 256: raise r.refuse("bad_value")
+    _size = len(v.wrapped)
+    if _size < 1 or _size > 128: raise r.refuse("bad_value")
+    _size = len(v.aad)
+    if _size > 1024: raise r.refuse("bad_value")
+    return v
+
+
 def _read_oa_service_frame(r):
     if r.at() != _LBRACE:
         raise r.refuse("wrong_type")
@@ -3910,6 +7194,11 @@ def _read_oa_service_frame(r):
                     raise r.refuse("duplicate_field")
                 seen |= 8
                 v.arguments = r.raw_value()
+            elif key == "timeout_ms":
+                if seen & 16:
+                    raise r.refuse("duplicate_field")
+                seen |= 16
+                v.timeout_ms = r.integer(-9223372036854775808, 9223372036854775807)
             else:
                 raise r.refuse("unknown_field")
             r.ws()
@@ -4574,6 +7863,435 @@ def _read_oa_scoped_applier_apply_result(r):
     return v
 
 
+def _read_oa_manager_store_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _ManagerStoreResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "value":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.value = _read_store_result_v2(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
+def _read_oa_manager_rotate_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _ManagerRotateResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "value":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.value = _read_rotate_result_v2(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
+def _read_oa_manager_revoke_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _ManagerRevokeResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "value":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.value = _read_revoke_result_v2(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
+def _read_oa_manager_metadata_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _ManagerMetadataResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "value":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.value = _read_metadata_read_result_v2(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
+def _read_oa_manager_list_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _ManagerListResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "value":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.value = _read_metadata_page_v2(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
+def _read_oa_manager_audit_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _ManagerAuditResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "value":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.value = _read_audit_page_v2(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
+def _read_oa_applier_v3_check_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _ApplierV3CheckResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "value":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.value = _read_check_result_v2(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
+def _read_oa_applier_v3_apply_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _ApplierV3ApplyResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "value":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.value = _read_apply_result_v2(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
+def _read_oa_secret_reader_v2_read_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _SecretReaderV2ReadResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "value":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.value = _read_secret_read_result_v2(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
+def _read_oa_wrap_wrap_key_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _WrapWrapKeyResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "value":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.value = _read_wrap_key_result(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
+def _read_oa_wrap_unwrap_key_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _WrapUnwrapKeyResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "value":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.value = _read_unwrap_key_result(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
 def decode(data):
     r = _Reader(bytes(data))
     r.ws()
@@ -4604,6 +8322,20 @@ _JSON_RECORDS = {
     SecretValue: (_write_secret_value, _read_secret_value),
     SecretReadResult: (_write_secret_read_result, _read_secret_read_result),
     MetadataReadResult: (_write_metadata_read_result, _read_metadata_read_result),
+    MetadataV2: (_write_metadata_v2, _read_metadata_v2),
+    StoreResultV2: (_write_store_result_v2, _read_store_result_v2),
+    RotateResultV2: (_write_rotate_result_v2, _read_rotate_result_v2),
+    RevokeResultV2: (_write_revoke_result_v2, _read_revoke_result_v2),
+    MetadataPageV2: (_write_metadata_page_v2, _read_metadata_page_v2),
+    AuditEntryV2: (_write_audit_entry_v2, _read_audit_entry_v2),
+    AuditPageV2: (_write_audit_page_v2, _read_audit_page_v2),
+    MetadataReadResultV2: (_write_metadata_read_result_v2, _read_metadata_read_result_v2),
+    UseV2: (_write_use_v2, _read_use_v2),
+    CheckResultV2: (_write_check_result_v2, _read_check_result_v2),
+    ApplyResultV2: (_write_apply_result_v2, _read_apply_result_v2),
+    SecretReadResultV2: (_write_secret_read_result_v2, _read_secret_read_result_v2),
+    WrapKeyResult: (_write_wrap_key_result, _read_wrap_key_result),
+    UnwrapKeyResult: (_write_unwrap_key_result, _read_unwrap_key_result),
 }
 
 
@@ -4634,7 +8366,7 @@ def from_json(kind, data):
 
 # _REFUSALS is in the order two of them are chosen between.
 
-_REFUSALS = ["malformed", "bad_string", "number_spelling", "wrong_type", "bad_timestamp", "depth_exceeded", "duplicate_key", "duplicate_field", "unknown_field", "missing_field", "bad_binary", "bad_enum", "trailing_bytes"]
+_REFUSALS = ["malformed", "bad_string", "number_spelling", "wrong_type", "bad_timestamp", "depth_exceeded", "duplicate_key", "duplicate_field", "unknown_field", "missing_field", "bad_binary", "bad_enum", "bad_value", "trailing_bytes"]
 
 
 def _refusal_rank(word):
@@ -4689,11 +8421,30 @@ def _service_encode(encoder, value, depth):
     return bytes(out)
 
 
-def _service_request(service, method, arguments):
-    v = _ServiceFrame(version=1, service=service, method=method, arguments=arguments)
+def _service_payload(frame):
+    value = _service_decode(_read_oa_service_frame, frame)
+    if value.version != 1:
+        raise DispatchError("unknown_version")
+    return value
+
+
+def _service_request(service, method, arguments, timeout_ms=None):
+    v = _ServiceFrame(version=1, service=service, method=method, arguments=arguments, timeout_ms=timeout_ms)
     frame = _service_encode(_write_oa_service_frame, v, 0)
     _service_decode(_read_oa_service_frame, frame)
     return frame
+
+
+def _service_exchange(transport, service, method, arguments):
+    frame = _service_request(service, method, arguments)
+    exchange = getattr(transport, "_exchange_frame_timed", None)
+    if exchange is None:
+        return transport.exchange_frame(frame)
+    timed = _service_request(service, method, arguments, timeout_ms=0)
+    # The encoder writes timeout_ms last. Split its known final zero only.
+    if not timed.endswith(b'"timeout_ms": 0\n}'):
+        raise Refusal("missing_field", 0)
+    return exchange(frame, timed[:-3], timed[-2:])
 
 
 def _service_check(kind, value, depth=0):
@@ -4727,6 +8478,11 @@ def _service_check(kind, value, depth=0):
             for key, item in value.items():
                 _service_check("string", key, depth + 1)
                 _service_check(kind[11:-1], item, depth + 1)
+    elif kind in _NAMED_IMPORTED:
+        cls, check = _NAMED_IMPORTED[kind]
+        valid = isinstance(value, cls)
+        if valid:
+            check(value, depth, _DEPTH_LIMIT)
     else:
         cls, fields = _SERVICE_RECORDS[kind]
         valid = isinstance(value, cls)
@@ -4772,6 +8528,180 @@ def _service_response(frame, service, method):
         raise ServiceError(error.code, error.message)
     return reply.payload
 
+
+import contextvars as _contextvars
+
+
+class CallContext:
+    """The context a handler call runs under (abstraction-ipc IPC-A1, IPC-D5).
+
+    deadline is a time.monotonic() value, the caller's remaining time the frame
+    carried as timeout_ms, or None when it carried none. closed is a
+    threading.Event the receiver sets when the caller's connection closes."""
+
+    def __init__(self, deadline=None, closed=None):
+        import threading
+        self.deadline = deadline
+        self.closed = closed if closed is not None else threading.Event()
+
+    def remaining(self):
+        """Seconds until the deadline, never below zero, or None without one."""
+        if self.deadline is None:
+            return None
+        import time
+        return max(0.0, self.deadline - time.monotonic())
+
+    def done(self):
+        """Whether the caller's deadline passed or its connection closed."""
+        left = self.remaining()
+        return self.closed.is_set() or (left is not None and left <= 0)
+
+    def wait(self, timeout=None):
+        """Blocks until done() or timeout seconds pass, and answers done()."""
+        import threading
+        left = self.remaining()
+        if left is not None and (timeout is None or left < timeout):
+            timeout = left
+        if timeout is not None:
+            timeout = min(timeout, threading.TIMEOUT_MAX)
+        self.closed.wait(timeout)
+        return self.done()
+
+
+_CALL = _contextvars.ContextVar("call")
+
+
+def call_context():
+    """The CallContext of the handler call running now; outside one, a context
+    with no deadline that never closes."""
+    return _CALL.get(None) or CallContext()
+
+
+def _call_context(request, closed):
+    # A timeout_ms above 100 years reads as absent (abstraction-ipc IPC-A1).
+    deadline = None
+    if request.timeout_ms is not None and request.timeout_ms <= 100 * 365 * 24 * 3600 * 1000:
+        import time
+        deadline = time.monotonic() + max(0, request.timeout_ms) / 1000.0
+    return CallContext(deadline, closed)
+
+
+def _service_reply(request, payload, error=None):
+    # The reply to request: payload on success, else error's code. Even an
+    # error's diagnostic is validated before it reaches the wire.
+    reply = _ServiceReply(version=1, service=request.service, method=request.method,
+                          ok=error is None, payload=payload)
+    if error is not None:
+        if isinstance(error, ServiceError):
+            if error.code:
+                failure = _ServiceError(code=error.code, message=error.message or "")
+            else:
+                failure = _ServiceError(code="internal", message="handler failed")
+        elif isinstance(error, Refusal):
+            failure = _ServiceError(code=error.word)
+        else:
+            failure = _ServiceError(code=error.code)
+        reply.payload = _service_encode(_write_oa_service_error, failure, 1)
+    frame = _service_encode(_write_oa_service_reply, reply, 0)
+    _service_decode(_read_oa_service_reply, frame)
+    return frame
+
+
+def _service_result(cls, writer, reader, kind, result):
+    # A handler's result as the reply payload; a result the contract refuses
+    # reads invalid_result.
+    try:
+        if kind is None:
+            value = cls()
+        else:
+            _service_check(kind, result)
+            value = cls(value=result)
+        payload = _service_encode(writer, value, 1)
+        _service_decode(reader, payload, 1)
+    except Exception:
+        raise ServiceError("invalid_result", "") from None
+    return payload
+
+
+def _handler_failed(service, method):
+    # The reply stays internal; the exception goes to standard error,
+    # which the runtime keeps as the process log.
+    import sys
+    import traceback
+    try:
+        sys.stderr.write("%s %s: handler failed\n%s" % (service, method, traceback.format_exc()))
+    except Exception:
+        pass
+
+
+def _describe_endpoint(request, program, version, services):
+    if request.method != "Describe":
+        return _service_reply(request, "", DispatchError("unknown_method"))
+    arguments = request.arguments.encode("utf-8") if isinstance(request.arguments, str) else bytes(request.arguments)
+    inner = arguments.strip(bytes(_WS))
+    if inner[:1] != b"{" or inner[-1:] != b"}" or inner[1:-1].strip(bytes(_WS)):
+        return _service_reply(request, "", Refusal("unknown_field", 0))
+    out = bytearray(b'{"value":{"outcome":"described","program":')
+    _esc(out, program)
+    out += b',"version":'
+    _esc(out, version)
+    out += b',"services":['
+    for i, service in enumerate(services):
+        contract, ready, why = service.describe_service()
+        guarantees, capabilities = service.describe_service_metadata()
+        if i:
+            out += b","
+        out += b'{"contract":'
+        _esc(out, contract)
+        out += b',"readiness":"ready","why":' if ready else b',"readiness":"not_ready","why":'
+        _esc(out, "" if ready else why)
+        out += b',"guarantees":['
+        for j, guarantee in enumerate(guarantees or []):
+            if j:
+                out += b","
+            _esc(out, guarantee)
+        out += b'],"capabilities":{'
+        for j, key in enumerate(sorted(capabilities or {}, key=lambda k: k.encode("utf-8"))):
+            if j:
+                out += b","
+            _esc(out, key)
+            out += b":"
+            _esc(out, capabilities[key])
+        out += b"}}"
+    out += b"]}}"
+    return _service_reply(request, bytes(out))
+
+
+def serve_endpoint(frame, program, version, *services, closed=None):
+    """Answer one request-response frame for an endpoint hosting services,
+    each a generated dispatcher of any package. An abstraction.facade/endpoint@1
+    Describe frame lists them in the order given, with program and version as
+    the provider's own display name and version, never authority. Any other
+    frame goes to the dispatcher of the service it names; a frame naming none
+    reads unknown_service, and a service that takes only one-way frames reads
+    wrong_mode. A malformed envelope raises Refusal or DispatchError. closed,
+    a threading.Event the receiver sets when the caller's connection closes,
+    reaches each dispatcher that takes it (CallContext)."""
+    request = _service_payload(frame)
+    if request.service == "abstraction.facade/endpoint@1":
+        return _describe_endpoint(request, program, version, services)
+    for service in services:
+        if service.service_contract() != request.service:
+            continue
+        exchange = getattr(service, "exchange_frame", None)
+        if exchange is None:
+            return _service_reply(request, "", DispatchError("wrong_mode"))
+        if closed is not None:
+            import inspect
+            try:
+                takes = "closed" in inspect.signature(exchange).parameters
+            except (TypeError, ValueError):
+                takes = False
+            if takes:
+                return exchange(frame, closed=closed)
+        return exchange(frame)
+    return _service_reply(request, "", DispatchError("unknown_service"))
+
 _SERVICE_RECORDS = {
     "Subject": (Subject, [("account", "string", "never"), ("program", "string", "never"), ]),
     "Scope": (Scope, [("targets", "list<string>", "never"), ("consumers", "list<string>", "never"), ]),
@@ -4792,6 +8722,20 @@ _SERVICE_RECORDS = {
     "SecretValue": (SecretValue, [("name", "string", "never"), ("revision", "string", "never"), ("secret", "binary", "never"), ]),
     "SecretReadResult": (SecretReadResult, [("outcome", "enum", "never"), ("value", "SecretValue", "absent"), ]),
     "MetadataReadResult": (MetadataReadResult, [("outcome", "enum", "never"), ("current", "Metadata", "absent"), ]),
+    "MetadataV2": (MetadataV2, [("name", "string", "never"), ("kind", "string", "never"), ("revision", "string", "never"), ("state", "enum", "never"), ("scope", "Scope", "never"), ("registered_by", "OAImported0", "never"), ("registered", "string", "never"), ("expires", "string", "absent"), ("header", "string", "absent"), ("last_applied", "string", "absent"), ]),
+    "StoreResultV2": (StoreResultV2, [("outcome", "enum", "never"), ("revision", "string", "never"), ("current", "MetadataV2", "absent"), ("availability_cause", "enum", "absent"), ("unlock_prompt", "bool", "zero"), ("retry_after_ms", "i64", "absent"), ("refusal", "OAImported1", "absent"), ]),
+    "RotateResultV2": (RotateResultV2, [("outcome", "enum", "never"), ("revision", "string", "never"), ("current", "MetadataV2", "absent"), ("availability_cause", "enum", "absent"), ("unlock_prompt", "bool", "zero"), ("retry_after_ms", "i64", "absent"), ("refusal", "OAImported1", "absent"), ]),
+    "RevokeResultV2": (RevokeResultV2, [("outcome", "enum", "never"), ("revision", "string", "never"), ("availability_cause", "enum", "absent"), ("unlock_prompt", "bool", "zero"), ("retry_after_ms", "i64", "absent"), ("refusal", "OAImported1", "absent"), ]),
+    "MetadataPageV2": (MetadataPageV2, [("outcome", "enum", "never"), ("limits", "Limits", "never"), ("records", "list<MetadataV2>", "never"), ("next", "string", "never"), ("complete", "bool", "never"), ("availability_cause", "enum", "absent"), ("unlock_prompt", "bool", "zero"), ("retry_after_ms", "i64", "absent"), ("refusal", "OAImported1", "absent"), ]),
+    "AuditEntryV2": (AuditEntryV2, [("sequence", "i64", "never"), ("time", "string", "never"), ("event", "string", "never"), ("name", "string", "never"), ("revision", "string", "never"), ("subject", "OAImported0", "absent"), ("consumer", "string", "absent"), ("target", "string", "absent"), ("outcome", "string", "absent"), ]),
+    "AuditPageV2": (AuditPageV2, [("outcome", "enum", "never"), ("entries", "list<AuditEntryV2>", "never"), ("next", "string", "never"), ("at_end", "bool", "never"), ("availability_cause", "enum", "absent"), ("unlock_prompt", "bool", "zero"), ("retry_after_ms", "i64", "absent"), ("refusal", "OAImported1", "absent"), ]),
+    "MetadataReadResultV2": (MetadataReadResultV2, [("outcome", "enum", "never"), ("current", "MetadataV2", "absent"), ("availability_cause", "enum", "absent"), ("unlock_prompt", "bool", "zero"), ("retry_after_ms", "i64", "absent"), ("refusal", "OAImported1", "absent"), ]),
+    "UseV2": (UseV2, [("subject", "OAImported0", "never"), ("consumer", "string", "never"), ("name", "string", "never"), ("target", "string", "never"), ("challenge", "string", "absent"), ("resource_profile", "string", "never"), ]),
+    "CheckResultV2": (CheckResultV2, [("outcome", "enum", "never"), ("revision", "string", "never"), ("availability_cause", "enum", "absent"), ("unlock_prompt", "bool", "zero"), ("retry_after_ms", "i64", "absent"), ("refusal", "OAImported1", "absent"), ]),
+    "ApplyResultV2": (ApplyResultV2, [("outcome", "enum", "never"), ("revision", "string", "never"), ("headers", "map<string,string>", "zero"), ("availability_cause", "enum", "absent"), ("unlock_prompt", "bool", "zero"), ("retry_after_ms", "i64", "absent"), ("refusal", "OAImported1", "absent"), ]),
+    "SecretReadResultV2": (SecretReadResultV2, [("outcome", "enum", "never"), ("value", "SecretValue", "absent"), ("availability_cause", "enum", "absent"), ("unlock_prompt", "bool", "zero"), ("retry_after_ms", "i64", "absent"), ("refusal", "OAImported1", "absent"), ]),
+    "WrapKeyResult": (WrapKeyResult, [("outcome", "enum", "never"), ("wrapped", "binary", "absent"), ]),
+    "UnwrapKeyResult": (UnwrapKeyResult, [("outcome", "enum", "never"), ("key", "binary", "absent"), ]),
     "OAHolderStoreArguments": (_HolderStoreArguments, [("expected_revision", "string", "never"), ("registration", "Registration", "never"), ]),
     "OAHolderRotateArguments": (_HolderRotateArguments, [("expected_revision", "string", "never"), ("rotation", "Rotation", "never"), ]),
     "OAHolderRevokeArguments": (_HolderRevokeArguments, [("expected_revision", "string", "never"), ("name", "string", "never"), ]),
@@ -4806,7 +8750,18 @@ _SERVICE_RECORDS = {
     "OAScopedHolderMetadataArguments": (_ScopedHolderMetadataArguments, [("name", "string", "never"), ]),
     "OAScopedApplierCheckArguments": (_ScopedApplierCheckArguments, [("usage", "Use", "never"), ]),
     "OAScopedApplierApplyArguments": (_ScopedApplierApplyArguments, [("usage", "Use", "never"), ]),
-    "OAServiceFrame": (_ServiceFrame, [("version", "i32", "never"), ("service", "string", "never"), ("method", "string", "never"), ("arguments", "json", "never"), ]),
+    "OAManagerStoreArguments": (_ManagerStoreArguments, [("expected_revision", "string", "never"), ("registration", "Registration", "never"), ("wait_ms", "i64", "never"), ]),
+    "OAManagerRotateArguments": (_ManagerRotateArguments, [("expected_revision", "string", "never"), ("rotation", "Rotation", "never"), ("wait_ms", "i64", "never"), ]),
+    "OAManagerRevokeArguments": (_ManagerRevokeArguments, [("expected_revision", "string", "never"), ("name", "string", "never"), ]),
+    "OAManagerMetadataArguments": (_ManagerMetadataArguments, [("name", "string", "never"), ]),
+    "OAManagerListArguments": (_ManagerListArguments, [("cursor", "string", "never"), ("limit", "i64", "never"), ]),
+    "OAManagerAuditArguments": (_ManagerAuditArguments, [("cursor", "string", "never"), ("max_entries", "i64", "never"), ]),
+    "OAApplierV3CheckArguments": (_ApplierV3CheckArguments, [("usage", "UseV2", "never"), ]),
+    "OAApplierV3ApplyArguments": (_ApplierV3ApplyArguments, [("usage", "UseV2", "never"), ]),
+    "OASecretReaderV2ReadArguments": (_SecretReaderV2ReadArguments, [("name", "string", "never"), ]),
+    "OAWrapWrapKeyArguments": (_WrapWrapKeyArguments, [("scope", "string", "never"), ("key", "binary", "never"), ("aad", "binary", "never"), ]),
+    "OAWrapUnwrapKeyArguments": (_WrapUnwrapKeyArguments, [("scope", "string", "never"), ("wrapped", "binary", "never"), ("aad", "binary", "never"), ]),
+    "OAServiceFrame": (_ServiceFrame, [("version", "i32", "never"), ("service", "string", "never"), ("method", "string", "never"), ("arguments", "json", "never"), ("timeout_ms", "i64", "absent"), ]),
     "OAServiceReply": (_ServiceReply, [("version", "i32", "never"), ("service", "string", "never"), ("method", "string", "never"), ("ok", "bool", "never"), ("payload", "json", "never"), ]),
     "OAServiceError": (_ServiceError, [("code", "string", "never"), ("message", "string", "never"), ]),
     "OAHolderStoreResult": (_HolderStoreResult, [("value", "StoreResult", "never"), ]),
@@ -4823,6 +8778,17 @@ _SERVICE_RECORDS = {
     "OAScopedHolderMetadataResult": (_ScopedHolderMetadataResult, [("value", "MetadataReadResult", "never"), ]),
     "OAScopedApplierCheckResult": (_ScopedApplierCheckResult, [("value", "CheckResult", "never"), ]),
     "OAScopedApplierApplyResult": (_ScopedApplierApplyResult, [("value", "ApplyResult", "never"), ]),
+    "OAManagerStoreResult": (_ManagerStoreResult, [("value", "StoreResultV2", "never"), ]),
+    "OAManagerRotateResult": (_ManagerRotateResult, [("value", "RotateResultV2", "never"), ]),
+    "OAManagerRevokeResult": (_ManagerRevokeResult, [("value", "RevokeResultV2", "never"), ]),
+    "OAManagerMetadataResult": (_ManagerMetadataResult, [("value", "MetadataReadResultV2", "never"), ]),
+    "OAManagerListResult": (_ManagerListResult, [("value", "MetadataPageV2", "never"), ]),
+    "OAManagerAuditResult": (_ManagerAuditResult, [("value", "AuditPageV2", "never"), ]),
+    "OAApplierV3CheckResult": (_ApplierV3CheckResult, [("value", "CheckResultV2", "never"), ]),
+    "OAApplierV3ApplyResult": (_ApplierV3ApplyResult, [("value", "ApplyResultV2", "never"), ]),
+    "OASecretReaderV2ReadResult": (_SecretReaderV2ReadResult, [("value", "SecretReadResultV2", "never"), ]),
+    "OAWrapWrapKeyResult": (_WrapWrapKeyResult, [("value", "WrapKeyResult", "never"), ]),
+    "OAWrapUnwrapKeyResult": (_WrapUnwrapKeyResult, [("value", "UnwrapKeyResult", "never"), ]),
 }
 
 
@@ -4882,8 +8848,7 @@ class HolderClient(Holder):
         _args.registration = registration
         _arguments = _service_encode(_write_oa_holder_store_arguments, _args, 1)
         _service_decode(_read_oa_holder_store_arguments, _arguments, 1)
-        _request = _service_request("abstraction.credentials/holder@1", "Store", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.credentials/holder@1", "Store")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/holder@1", "Store", _arguments), "abstraction.credentials/holder@1", "Store")
         _result = _service_decode(_read_oa_holder_store_result, _payload, 1)
         return _result.value
 
@@ -4895,8 +8860,7 @@ class HolderClient(Holder):
         _args.rotation = rotation
         _arguments = _service_encode(_write_oa_holder_rotate_arguments, _args, 1)
         _service_decode(_read_oa_holder_rotate_arguments, _arguments, 1)
-        _request = _service_request("abstraction.credentials/holder@1", "Rotate", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.credentials/holder@1", "Rotate")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/holder@1", "Rotate", _arguments), "abstraction.credentials/holder@1", "Rotate")
         _result = _service_decode(_read_oa_holder_rotate_result, _payload, 1)
         return _result.value
 
@@ -4908,8 +8872,7 @@ class HolderClient(Holder):
         _args.name = name
         _arguments = _service_encode(_write_oa_holder_revoke_arguments, _args, 1)
         _service_decode(_read_oa_holder_revoke_arguments, _arguments, 1)
-        _request = _service_request("abstraction.credentials/holder@1", "Revoke", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.credentials/holder@1", "Revoke")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/holder@1", "Revoke", _arguments), "abstraction.credentials/holder@1", "Revoke")
         _result = _service_decode(_read_oa_holder_revoke_result, _payload, 1)
         return _result.value
 
@@ -4921,8 +8884,7 @@ class HolderClient(Holder):
         _args.limit = limit
         _arguments = _service_encode(_write_oa_holder_list_arguments, _args, 1)
         _service_decode(_read_oa_holder_list_arguments, _arguments, 1)
-        _request = _service_request("abstraction.credentials/holder@1", "List", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.credentials/holder@1", "List")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/holder@1", "List", _arguments), "abstraction.credentials/holder@1", "List")
         _result = _service_decode(_read_oa_holder_list_result, _payload, 1)
         return _result.value
 
@@ -4934,10 +8896,145 @@ class HolderClient(Holder):
         _args.max_entries = max_entries
         _arguments = _service_encode(_write_oa_holder_audit_arguments, _args, 1)
         _service_decode(_read_oa_holder_audit_arguments, _arguments, 1)
-        _request = _service_request("abstraction.credentials/holder@1", "Audit", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.credentials/holder@1", "Audit")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/holder@1", "Audit", _arguments), "abstraction.credentials/holder@1", "Audit")
         _result = _service_decode(_read_oa_holder_audit_result, _payload, 1)
         return _result.value
+
+
+class HolderDispatcher:
+    """Answers abstraction.credentials/holder@1 frames with handler, an object with Holder's methods.
+
+    Every argument is decoded and validated before the handler is called.
+    A handler's ServiceError becomes the reply's code and message; any other
+    exception reads internal and is written to standard error, and a
+    result the contract refuses reads invalid_result. A handler method
+    ready() returning (bool, str), and describe_metadata() returning
+    (guarantees, capabilities), feed endpoint@1 Describe.
+    """
+
+    def __init__(self, handler):
+        self.handler = handler
+
+    def service_contract(self):
+        """The wire name serve_endpoint routes this dispatcher's frames by."""
+        return "abstraction.credentials/holder@1"
+
+    def describe_service(self):
+        """(contract, ready, why) as abstraction.facade/endpoint@1 Describe lists it."""
+        ready = getattr(self.handler, "ready", None)
+        if ready is None:
+            return "abstraction.credentials/holder@1", True, ""
+        ok, why = ready()
+        return "abstraction.credentials/holder@1", bool(ok), "" if ok else why
+
+    def describe_service_metadata(self):
+        """The handler's optional (guarantees, capabilities) display facts."""
+        metadata = getattr(self.handler, "describe_metadata", None)
+        return metadata() if metadata is not None else ([], {})
+
+    def write_frame(self, frame):
+        request = _service_payload(frame)
+        if request.service != "abstraction.credentials/holder@1":
+            raise DispatchError("unknown_service")
+        if request.method == "Store":
+            raise DispatchError("wrong_mode")
+        if request.method == "Rotate":
+            raise DispatchError("wrong_mode")
+        if request.method == "Revoke":
+            raise DispatchError("wrong_mode")
+        if request.method == "List":
+            raise DispatchError("wrong_mode")
+        if request.method == "Audit":
+            raise DispatchError("wrong_mode")
+        raise DispatchError("unknown_method")
+
+    def exchange_frame(self, frame, closed=None):
+        """Answers frame. closed, a threading.Event the receiver sets when the
+        caller's connection closes, and the frame's timeout_ms make the
+        CallContext the handler reads through call_context()."""
+        request = _service_payload(frame)
+        if request.service == "abstraction.facade/endpoint@1":
+            return _describe_endpoint(request, "", "", (self,))
+        if request.service != "abstraction.credentials/holder@1":
+            return _service_reply(request, "", DispatchError("unknown_service"))
+        token = _CALL.set(_call_context(request, closed))
+        try:
+            if request.method == "Store":
+                args = _service_decode(_read_oa_holder_store_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_store(args))
+            if request.method == "Rotate":
+                args = _service_decode(_read_oa_holder_rotate_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_rotate(args))
+            if request.method == "Revoke":
+                args = _service_decode(_read_oa_holder_revoke_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_revoke(args))
+            if request.method == "List":
+                args = _service_decode(_read_oa_holder_list_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_list(args))
+            if request.method == "Audit":
+                args = _service_decode(_read_oa_holder_audit_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_audit(args))
+            raise DispatchError("unknown_method")
+        except (ServiceError, DispatchError, Refusal) as error:
+            failure = error
+        finally:
+            _CALL.reset(token)
+        return _service_reply(request, "", failure)
+
+    def _invoke_store(self, args):
+        try:
+            result = self.handler.store(args.expected_revision, args.registration)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/holder@1", "Store")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_HolderStoreResult, _write_oa_holder_store_result, _read_oa_holder_store_result, "StoreResult", result)
+        return payload
+
+    def _invoke_rotate(self, args):
+        try:
+            result = self.handler.rotate(args.expected_revision, args.rotation)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/holder@1", "Rotate")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_HolderRotateResult, _write_oa_holder_rotate_result, _read_oa_holder_rotate_result, "RotateResult", result)
+        return payload
+
+    def _invoke_revoke(self, args):
+        try:
+            result = self.handler.revoke(args.expected_revision, args.name)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/holder@1", "Revoke")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_HolderRevokeResult, _write_oa_holder_revoke_result, _read_oa_holder_revoke_result, "RevokeResult", result)
+        return payload
+
+    def _invoke_list(self, args):
+        try:
+            result = self.handler.list(args.cursor, args.limit)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/holder@1", "List")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_HolderListResult, _write_oa_holder_list_result, _read_oa_holder_list_result, "MetadataPage", result)
+        return payload
+
+    def _invoke_audit(self, args):
+        try:
+            result = self.handler.audit(args.cursor, args.max_entries)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/holder@1", "Audit")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_HolderAuditResult, _write_oa_holder_audit_result, _read_oa_holder_audit_result, "AuditPage", result)
+        return payload
 
 
 class Applier:
@@ -4977,8 +9074,7 @@ class ApplierClient(Applier):
         _args.usage = usage
         _arguments = _service_encode(_write_oa_applier_check_arguments, _args, 1)
         _service_decode(_read_oa_applier_check_arguments, _arguments, 1)
-        _request = _service_request("abstraction.credentials/applier@1", "Check", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.credentials/applier@1", "Check")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/applier@1", "Check", _arguments), "abstraction.credentials/applier@1", "Check")
         _result = _service_decode(_read_oa_applier_check_result, _payload, 1)
         return _result.value
 
@@ -4988,10 +9084,97 @@ class ApplierClient(Applier):
         _args.usage = usage
         _arguments = _service_encode(_write_oa_applier_apply_arguments, _args, 1)
         _service_decode(_read_oa_applier_apply_arguments, _arguments, 1)
-        _request = _service_request("abstraction.credentials/applier@1", "Apply", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.credentials/applier@1", "Apply")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/applier@1", "Apply", _arguments), "abstraction.credentials/applier@1", "Apply")
         _result = _service_decode(_read_oa_applier_apply_result, _payload, 1)
         return _result.value
+
+
+class ApplierDispatcher:
+    """Answers abstraction.credentials/applier@1 frames with handler, an object with Applier's methods.
+
+    Every argument is decoded and validated before the handler is called.
+    A handler's ServiceError becomes the reply's code and message; any other
+    exception reads internal and is written to standard error, and a
+    result the contract refuses reads invalid_result. A handler method
+    ready() returning (bool, str), and describe_metadata() returning
+    (guarantees, capabilities), feed endpoint@1 Describe.
+    """
+
+    def __init__(self, handler):
+        self.handler = handler
+
+    def service_contract(self):
+        """The wire name serve_endpoint routes this dispatcher's frames by."""
+        return "abstraction.credentials/applier@1"
+
+    def describe_service(self):
+        """(contract, ready, why) as abstraction.facade/endpoint@1 Describe lists it."""
+        ready = getattr(self.handler, "ready", None)
+        if ready is None:
+            return "abstraction.credentials/applier@1", True, ""
+        ok, why = ready()
+        return "abstraction.credentials/applier@1", bool(ok), "" if ok else why
+
+    def describe_service_metadata(self):
+        """The handler's optional (guarantees, capabilities) display facts."""
+        metadata = getattr(self.handler, "describe_metadata", None)
+        return metadata() if metadata is not None else ([], {})
+
+    def write_frame(self, frame):
+        request = _service_payload(frame)
+        if request.service != "abstraction.credentials/applier@1":
+            raise DispatchError("unknown_service")
+        if request.method == "Check":
+            raise DispatchError("wrong_mode")
+        if request.method == "Apply":
+            raise DispatchError("wrong_mode")
+        raise DispatchError("unknown_method")
+
+    def exchange_frame(self, frame, closed=None):
+        """Answers frame. closed, a threading.Event the receiver sets when the
+        caller's connection closes, and the frame's timeout_ms make the
+        CallContext the handler reads through call_context()."""
+        request = _service_payload(frame)
+        if request.service == "abstraction.facade/endpoint@1":
+            return _describe_endpoint(request, "", "", (self,))
+        if request.service != "abstraction.credentials/applier@1":
+            return _service_reply(request, "", DispatchError("unknown_service"))
+        token = _CALL.set(_call_context(request, closed))
+        try:
+            if request.method == "Check":
+                args = _service_decode(_read_oa_applier_check_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_check(args))
+            if request.method == "Apply":
+                args = _service_decode(_read_oa_applier_apply_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_apply(args))
+            raise DispatchError("unknown_method")
+        except (ServiceError, DispatchError, Refusal) as error:
+            failure = error
+        finally:
+            _CALL.reset(token)
+        return _service_reply(request, "", failure)
+
+    def _invoke_check(self, args):
+        try:
+            result = self.handler.check(args.usage)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/applier@1", "Check")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ApplierCheckResult, _write_oa_applier_check_result, _read_oa_applier_check_result, "CheckResult", result)
+        return payload
+
+    def _invoke_apply(self, args):
+        try:
+            result = self.handler.apply(args.usage)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/applier@1", "Apply")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ApplierApplyResult, _write_oa_applier_apply_result, _read_oa_applier_apply_result, "ApplyResult", result)
+        return payload
 
 
 class SecretReader:
@@ -5025,12 +9208,85 @@ class SecretReaderClient(SecretReader):
         _args.name = name
         _arguments = _service_encode(_write_oa_secret_reader_read_arguments, _args, 1)
         _service_decode(_read_oa_secret_reader_read_arguments, _arguments, 1)
-        _request = _service_request("abstraction.credentials/reader@1", "Read", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.credentials/reader@1", "Read")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/reader@1", "Read", _arguments), "abstraction.credentials/reader@1", "Read")
         _result = _service_decode(_read_oa_secret_reader_read_result, _payload, 1)
         if (_result.value.outcome == "read") != (_result.value.value is not None):
             raise ServiceError("invalid_result", "")
         return _result.value
+
+
+class SecretReaderDispatcher:
+    """Answers abstraction.credentials/reader@1 frames with handler, an object with SecretReader's methods.
+
+    Every argument is decoded and validated before the handler is called.
+    A handler's ServiceError becomes the reply's code and message; any other
+    exception reads internal and is written to standard error, and a
+    result the contract refuses reads invalid_result. A handler method
+    ready() returning (bool, str), and describe_metadata() returning
+    (guarantees, capabilities), feed endpoint@1 Describe.
+    """
+
+    def __init__(self, handler):
+        self.handler = handler
+
+    def service_contract(self):
+        """The wire name serve_endpoint routes this dispatcher's frames by."""
+        return "abstraction.credentials/reader@1"
+
+    def describe_service(self):
+        """(contract, ready, why) as abstraction.facade/endpoint@1 Describe lists it."""
+        ready = getattr(self.handler, "ready", None)
+        if ready is None:
+            return "abstraction.credentials/reader@1", True, ""
+        ok, why = ready()
+        return "abstraction.credentials/reader@1", bool(ok), "" if ok else why
+
+    def describe_service_metadata(self):
+        """The handler's optional (guarantees, capabilities) display facts."""
+        metadata = getattr(self.handler, "describe_metadata", None)
+        return metadata() if metadata is not None else ([], {})
+
+    def write_frame(self, frame):
+        request = _service_payload(frame)
+        if request.service != "abstraction.credentials/reader@1":
+            raise DispatchError("unknown_service")
+        if request.method == "Read":
+            raise DispatchError("wrong_mode")
+        raise DispatchError("unknown_method")
+
+    def exchange_frame(self, frame, closed=None):
+        """Answers frame. closed, a threading.Event the receiver sets when the
+        caller's connection closes, and the frame's timeout_ms make the
+        CallContext the handler reads through call_context()."""
+        request = _service_payload(frame)
+        if request.service == "abstraction.facade/endpoint@1":
+            return _describe_endpoint(request, "", "", (self,))
+        if request.service != "abstraction.credentials/reader@1":
+            return _service_reply(request, "", DispatchError("unknown_service"))
+        token = _CALL.set(_call_context(request, closed))
+        try:
+            if request.method == "Read":
+                args = _service_decode(_read_oa_secret_reader_read_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_read(args))
+            raise DispatchError("unknown_method")
+        except (ServiceError, DispatchError, Refusal) as error:
+            failure = error
+        finally:
+            _CALL.reset(token)
+        return _service_reply(request, "", failure)
+
+    def _invoke_read(self, args):
+        try:
+            result = self.handler.read(args.name)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/reader@1", "Read")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_SecretReaderReadResult, _write_oa_secret_reader_read_result, _read_oa_secret_reader_read_result, "SecretReadResult", result)
+        if (result.outcome == "read") != (result.value is not None):
+            raise ServiceError("invalid_result", "")
+        return payload
 
 
 class ScopedHolder:
@@ -5086,8 +9342,7 @@ class ScopedHolderClient(ScopedHolder):
         _args.registration = registration
         _arguments = _service_encode(_write_oa_scoped_holder_store_arguments, _args, 1)
         _service_decode(_read_oa_scoped_holder_store_arguments, _arguments, 1)
-        _request = _service_request("abstraction.credentials/holder@2", "Store", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.credentials/holder@2", "Store")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/holder@2", "Store", _arguments), "abstraction.credentials/holder@2", "Store")
         _result = _service_decode(_read_oa_scoped_holder_store_result, _payload, 1)
         return _result.value
 
@@ -5099,8 +9354,7 @@ class ScopedHolderClient(ScopedHolder):
         _args.rotation = rotation
         _arguments = _service_encode(_write_oa_scoped_holder_rotate_arguments, _args, 1)
         _service_decode(_read_oa_scoped_holder_rotate_arguments, _arguments, 1)
-        _request = _service_request("abstraction.credentials/holder@2", "Rotate", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.credentials/holder@2", "Rotate")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/holder@2", "Rotate", _arguments), "abstraction.credentials/holder@2", "Rotate")
         _result = _service_decode(_read_oa_scoped_holder_rotate_result, _payload, 1)
         return _result.value
 
@@ -5112,8 +9366,7 @@ class ScopedHolderClient(ScopedHolder):
         _args.name = name
         _arguments = _service_encode(_write_oa_scoped_holder_revoke_arguments, _args, 1)
         _service_decode(_read_oa_scoped_holder_revoke_arguments, _arguments, 1)
-        _request = _service_request("abstraction.credentials/holder@2", "Revoke", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.credentials/holder@2", "Revoke")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/holder@2", "Revoke", _arguments), "abstraction.credentials/holder@2", "Revoke")
         _result = _service_decode(_read_oa_scoped_holder_revoke_result, _payload, 1)
         return _result.value
 
@@ -5123,12 +9376,133 @@ class ScopedHolderClient(ScopedHolder):
         _args.name = name
         _arguments = _service_encode(_write_oa_scoped_holder_metadata_arguments, _args, 1)
         _service_decode(_read_oa_scoped_holder_metadata_arguments, _arguments, 1)
-        _request = _service_request("abstraction.credentials/holder@2", "Metadata", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.credentials/holder@2", "Metadata")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/holder@2", "Metadata", _arguments), "abstraction.credentials/holder@2", "Metadata")
         _result = _service_decode(_read_oa_scoped_holder_metadata_result, _payload, 1)
         if (_result.value.outcome == "found") != (_result.value.current is not None):
             raise ServiceError("invalid_result", "")
         return _result.value
+
+
+class ScopedHolderDispatcher:
+    """Answers abstraction.credentials/holder@2 frames with handler, an object with ScopedHolder's methods.
+
+    Every argument is decoded and validated before the handler is called.
+    A handler's ServiceError becomes the reply's code and message; any other
+    exception reads internal and is written to standard error, and a
+    result the contract refuses reads invalid_result. A handler method
+    ready() returning (bool, str), and describe_metadata() returning
+    (guarantees, capabilities), feed endpoint@1 Describe.
+    """
+
+    def __init__(self, handler):
+        self.handler = handler
+
+    def service_contract(self):
+        """The wire name serve_endpoint routes this dispatcher's frames by."""
+        return "abstraction.credentials/holder@2"
+
+    def describe_service(self):
+        """(contract, ready, why) as abstraction.facade/endpoint@1 Describe lists it."""
+        ready = getattr(self.handler, "ready", None)
+        if ready is None:
+            return "abstraction.credentials/holder@2", True, ""
+        ok, why = ready()
+        return "abstraction.credentials/holder@2", bool(ok), "" if ok else why
+
+    def describe_service_metadata(self):
+        """The handler's optional (guarantees, capabilities) display facts."""
+        metadata = getattr(self.handler, "describe_metadata", None)
+        return metadata() if metadata is not None else ([], {})
+
+    def write_frame(self, frame):
+        request = _service_payload(frame)
+        if request.service != "abstraction.credentials/holder@2":
+            raise DispatchError("unknown_service")
+        if request.method == "Store":
+            raise DispatchError("wrong_mode")
+        if request.method == "Rotate":
+            raise DispatchError("wrong_mode")
+        if request.method == "Revoke":
+            raise DispatchError("wrong_mode")
+        if request.method == "Metadata":
+            raise DispatchError("wrong_mode")
+        raise DispatchError("unknown_method")
+
+    def exchange_frame(self, frame, closed=None):
+        """Answers frame. closed, a threading.Event the receiver sets when the
+        caller's connection closes, and the frame's timeout_ms make the
+        CallContext the handler reads through call_context()."""
+        request = _service_payload(frame)
+        if request.service == "abstraction.facade/endpoint@1":
+            return _describe_endpoint(request, "", "", (self,))
+        if request.service != "abstraction.credentials/holder@2":
+            return _service_reply(request, "", DispatchError("unknown_service"))
+        token = _CALL.set(_call_context(request, closed))
+        try:
+            if request.method == "Store":
+                args = _service_decode(_read_oa_scoped_holder_store_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_store(args))
+            if request.method == "Rotate":
+                args = _service_decode(_read_oa_scoped_holder_rotate_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_rotate(args))
+            if request.method == "Revoke":
+                args = _service_decode(_read_oa_scoped_holder_revoke_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_revoke(args))
+            if request.method == "Metadata":
+                args = _service_decode(_read_oa_scoped_holder_metadata_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_metadata(args))
+            raise DispatchError("unknown_method")
+        except (ServiceError, DispatchError, Refusal) as error:
+            failure = error
+        finally:
+            _CALL.reset(token)
+        return _service_reply(request, "", failure)
+
+    def _invoke_store(self, args):
+        try:
+            result = self.handler.store(args.expected_revision, args.registration)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/holder@2", "Store")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ScopedHolderStoreResult, _write_oa_scoped_holder_store_result, _read_oa_scoped_holder_store_result, "StoreResult", result)
+        return payload
+
+    def _invoke_rotate(self, args):
+        try:
+            result = self.handler.rotate(args.expected_revision, args.rotation)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/holder@2", "Rotate")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ScopedHolderRotateResult, _write_oa_scoped_holder_rotate_result, _read_oa_scoped_holder_rotate_result, "RotateResult", result)
+        return payload
+
+    def _invoke_revoke(self, args):
+        try:
+            result = self.handler.revoke(args.expected_revision, args.name)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/holder@2", "Revoke")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ScopedHolderRevokeResult, _write_oa_scoped_holder_revoke_result, _read_oa_scoped_holder_revoke_result, "RevokeResult", result)
+        return payload
+
+    def _invoke_metadata(self, args):
+        try:
+            result = self.handler.metadata(args.name)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/holder@2", "Metadata")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ScopedHolderMetadataResult, _write_oa_scoped_holder_metadata_result, _read_oa_scoped_holder_metadata_result, "MetadataReadResult", result)
+        if (result.outcome == "found") != (result.current is not None):
+            raise ServiceError("invalid_result", "")
+        return payload
 
 
 class ScopedApplier:
@@ -5165,8 +9539,7 @@ class ScopedApplierClient(ScopedApplier):
         _args.usage = usage
         _arguments = _service_encode(_write_oa_scoped_applier_check_arguments, _args, 1)
         _service_decode(_read_oa_scoped_applier_check_arguments, _arguments, 1)
-        _request = _service_request("abstraction.credentials/applier@2", "Check", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.credentials/applier@2", "Check")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/applier@2", "Check", _arguments), "abstraction.credentials/applier@2", "Check")
         _result = _service_decode(_read_oa_scoped_applier_check_result, _payload, 1)
         return _result.value
 
@@ -5176,13 +9549,806 @@ class ScopedApplierClient(ScopedApplier):
         _args.usage = usage
         _arguments = _service_encode(_write_oa_scoped_applier_apply_arguments, _args, 1)
         _service_decode(_read_oa_scoped_applier_apply_arguments, _arguments, 1)
-        _request = _service_request("abstraction.credentials/applier@2", "Apply", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.credentials/applier@2", "Apply")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/applier@2", "Apply", _arguments), "abstraction.credentials/applier@2", "Apply")
         _result = _service_decode(_read_oa_scoped_applier_apply_result, _payload, 1)
         return _result.value
 
 
+class ScopedApplierDispatcher:
+    """Answers abstraction.credentials/applier@2 frames with handler, an object with ScopedApplier's methods.
+
+    Every argument is decoded and validated before the handler is called.
+    A handler's ServiceError becomes the reply's code and message; any other
+    exception reads internal and is written to standard error, and a
+    result the contract refuses reads invalid_result. A handler method
+    ready() returning (bool, str), and describe_metadata() returning
+    (guarantees, capabilities), feed endpoint@1 Describe.
+    """
+
+    def __init__(self, handler):
+        self.handler = handler
+
+    def service_contract(self):
+        """The wire name serve_endpoint routes this dispatcher's frames by."""
+        return "abstraction.credentials/applier@2"
+
+    def describe_service(self):
+        """(contract, ready, why) as abstraction.facade/endpoint@1 Describe lists it."""
+        ready = getattr(self.handler, "ready", None)
+        if ready is None:
+            return "abstraction.credentials/applier@2", True, ""
+        ok, why = ready()
+        return "abstraction.credentials/applier@2", bool(ok), "" if ok else why
+
+    def describe_service_metadata(self):
+        """The handler's optional (guarantees, capabilities) display facts."""
+        metadata = getattr(self.handler, "describe_metadata", None)
+        return metadata() if metadata is not None else ([], {})
+
+    def write_frame(self, frame):
+        request = _service_payload(frame)
+        if request.service != "abstraction.credentials/applier@2":
+            raise DispatchError("unknown_service")
+        if request.method == "Check":
+            raise DispatchError("wrong_mode")
+        if request.method == "Apply":
+            raise DispatchError("wrong_mode")
+        raise DispatchError("unknown_method")
+
+    def exchange_frame(self, frame, closed=None):
+        """Answers frame. closed, a threading.Event the receiver sets when the
+        caller's connection closes, and the frame's timeout_ms make the
+        CallContext the handler reads through call_context()."""
+        request = _service_payload(frame)
+        if request.service == "abstraction.facade/endpoint@1":
+            return _describe_endpoint(request, "", "", (self,))
+        if request.service != "abstraction.credentials/applier@2":
+            return _service_reply(request, "", DispatchError("unknown_service"))
+        token = _CALL.set(_call_context(request, closed))
+        try:
+            if request.method == "Check":
+                args = _service_decode(_read_oa_scoped_applier_check_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_check(args))
+            if request.method == "Apply":
+                args = _service_decode(_read_oa_scoped_applier_apply_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_apply(args))
+            raise DispatchError("unknown_method")
+        except (ServiceError, DispatchError, Refusal) as error:
+            failure = error
+        finally:
+            _CALL.reset(token)
+        return _service_reply(request, "", failure)
+
+    def _invoke_check(self, args):
+        try:
+            result = self.handler.check(args.usage)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/applier@2", "Check")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ScopedApplierCheckResult, _write_oa_scoped_applier_check_result, _read_oa_scoped_applier_check_result, "CheckResult", result)
+        return payload
+
+    def _invoke_apply(self, args):
+        try:
+            result = self.handler.apply(args.usage)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/applier@2", "Apply")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ScopedApplierApplyResult, _write_oa_scoped_applier_apply_result, _read_oa_scoped_applier_apply_result, "ApplyResult", result)
+        return payload
+
+
+class Manager:
+    """The credential manager: the next version of holder@1 and holder@2. Each
+    method admits exactly the callers one of its predecessors admits for that
+    method; nothing else is admitted. No call returns secret bytes."""
+
+    def store(self, expected_revision: str, registration: Registration, wait_ms: int) -> StoreResultV2:
+        """Conditionally register one secret, as holder@1 and holder@2 Store do. A
+        caller holder@1 admits under holder.manage runs holder@1's Store; any
+        other caller runs holder@2's under its secret.create grant. On a locked
+        store the admitted call asks the OS to unlock and waits for the person's
+        answer until wait_ms less one second; wait_ms is 0..120000, 0 keeps the
+        call budget, and any other value reads invalid (CRED-B4)."""
+        raise NotImplementedError
+
+    def rotate(self, expected_revision: str, rotation: Rotation, wait_ms: int) -> RotateResultV2:
+        """Conditionally replace one record's bytes and expiry, admitted as Store
+        is, under holder.manage or secret.rotate. wait_ms is Store's."""
+        raise NotImplementedError
+
+    def revoke(self, expected_revision: str, name: str) -> RevokeResultV2:
+        """Conditionally destroy one record's bytes and keep a tombstone, under
+        holder.manage or secret.revoke. Revoke never asks the OS to unlock."""
+        raise NotImplementedError
+
+    def metadata(self, name: str) -> MetadataReadResultV2:
+        """Inspect one saved app name under secret.metadata.read, as holder@2
+        Metadata does."""
+        raise NotImplementedError
+
+    def list(self, cursor: str, limit: int) -> MetadataPageV2:
+        """Read the receiving account's records and limits under holder.read, as
+        holder@1 List does."""
+        raise NotImplementedError
+
+    def audit(self, cursor: str, max_entries: int) -> AuditPageV2:
+        """Read the receiving account's credential events under holder.read, as
+        holder@1 Audit does."""
+        raise NotImplementedError
+
+
+class ManagerClient(Manager):
+    """Calls abstraction.credentials/manager@1 through a transport that exchanges frames."""
+
+    def __init__(self, transport):
+        self._transport = transport
+
+    def store(self, expected_revision: str, registration: Registration, wait_ms: int) -> StoreResultV2:
+        _service_check("string", expected_revision)
+        _service_check("Registration", registration)
+        _service_check("i64", wait_ms)
+        _args = _ManagerStoreArguments()
+        _args.expected_revision = expected_revision
+        _args.registration = registration
+        _args.wait_ms = wait_ms
+        _arguments = _service_encode(_write_oa_manager_store_arguments, _args, 1)
+        _service_decode(_read_oa_manager_store_arguments, _arguments, 1)
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/manager@1", "Store", _arguments), "abstraction.credentials/manager@1", "Store")
+        _result = _service_decode(_read_oa_manager_store_result, _payload, 1)
+        return _result.value
+
+    def rotate(self, expected_revision: str, rotation: Rotation, wait_ms: int) -> RotateResultV2:
+        _service_check("string", expected_revision)
+        _service_check("Rotation", rotation)
+        _service_check("i64", wait_ms)
+        _args = _ManagerRotateArguments()
+        _args.expected_revision = expected_revision
+        _args.rotation = rotation
+        _args.wait_ms = wait_ms
+        _arguments = _service_encode(_write_oa_manager_rotate_arguments, _args, 1)
+        _service_decode(_read_oa_manager_rotate_arguments, _arguments, 1)
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/manager@1", "Rotate", _arguments), "abstraction.credentials/manager@1", "Rotate")
+        _result = _service_decode(_read_oa_manager_rotate_result, _payload, 1)
+        return _result.value
+
+    def revoke(self, expected_revision: str, name: str) -> RevokeResultV2:
+        _service_check("string", expected_revision)
+        _service_check("string", name)
+        _args = _ManagerRevokeArguments()
+        _args.expected_revision = expected_revision
+        _args.name = name
+        _arguments = _service_encode(_write_oa_manager_revoke_arguments, _args, 1)
+        _service_decode(_read_oa_manager_revoke_arguments, _arguments, 1)
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/manager@1", "Revoke", _arguments), "abstraction.credentials/manager@1", "Revoke")
+        _result = _service_decode(_read_oa_manager_revoke_result, _payload, 1)
+        return _result.value
+
+    def metadata(self, name: str) -> MetadataReadResultV2:
+        _service_check("string", name)
+        _args = _ManagerMetadataArguments()
+        _args.name = name
+        _arguments = _service_encode(_write_oa_manager_metadata_arguments, _args, 1)
+        _service_decode(_read_oa_manager_metadata_arguments, _arguments, 1)
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/manager@1", "Metadata", _arguments), "abstraction.credentials/manager@1", "Metadata")
+        _result = _service_decode(_read_oa_manager_metadata_result, _payload, 1)
+        if (_result.value.outcome == "found") != (_result.value.current is not None):
+            raise ServiceError("invalid_result", "")
+        return _result.value
+
+    def list(self, cursor: str, limit: int) -> MetadataPageV2:
+        _service_check("string", cursor)
+        _service_check("i64", limit)
+        _args = _ManagerListArguments()
+        _args.cursor = cursor
+        _args.limit = limit
+        _arguments = _service_encode(_write_oa_manager_list_arguments, _args, 1)
+        _service_decode(_read_oa_manager_list_arguments, _arguments, 1)
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/manager@1", "List", _arguments), "abstraction.credentials/manager@1", "List")
+        _result = _service_decode(_read_oa_manager_list_result, _payload, 1)
+        return _result.value
+
+    def audit(self, cursor: str, max_entries: int) -> AuditPageV2:
+        _service_check("string", cursor)
+        _service_check("i64", max_entries)
+        _args = _ManagerAuditArguments()
+        _args.cursor = cursor
+        _args.max_entries = max_entries
+        _arguments = _service_encode(_write_oa_manager_audit_arguments, _args, 1)
+        _service_decode(_read_oa_manager_audit_arguments, _arguments, 1)
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/manager@1", "Audit", _arguments), "abstraction.credentials/manager@1", "Audit")
+        _result = _service_decode(_read_oa_manager_audit_result, _payload, 1)
+        return _result.value
+
+
+class ManagerDispatcher:
+    """Answers abstraction.credentials/manager@1 frames with handler, an object with Manager's methods.
+
+    Every argument is decoded and validated before the handler is called.
+    A handler's ServiceError becomes the reply's code and message; any other
+    exception reads internal and is written to standard error, and a
+    result the contract refuses reads invalid_result. A handler method
+    ready() returning (bool, str), and describe_metadata() returning
+    (guarantees, capabilities), feed endpoint@1 Describe.
+    """
+
+    def __init__(self, handler):
+        self.handler = handler
+
+    def service_contract(self):
+        """The wire name serve_endpoint routes this dispatcher's frames by."""
+        return "abstraction.credentials/manager@1"
+
+    def describe_service(self):
+        """(contract, ready, why) as abstraction.facade/endpoint@1 Describe lists it."""
+        ready = getattr(self.handler, "ready", None)
+        if ready is None:
+            return "abstraction.credentials/manager@1", True, ""
+        ok, why = ready()
+        return "abstraction.credentials/manager@1", bool(ok), "" if ok else why
+
+    def describe_service_metadata(self):
+        """The handler's optional (guarantees, capabilities) display facts."""
+        metadata = getattr(self.handler, "describe_metadata", None)
+        return metadata() if metadata is not None else ([], {})
+
+    def write_frame(self, frame):
+        request = _service_payload(frame)
+        if request.service != "abstraction.credentials/manager@1":
+            raise DispatchError("unknown_service")
+        if request.method == "Store":
+            raise DispatchError("wrong_mode")
+        if request.method == "Rotate":
+            raise DispatchError("wrong_mode")
+        if request.method == "Revoke":
+            raise DispatchError("wrong_mode")
+        if request.method == "Metadata":
+            raise DispatchError("wrong_mode")
+        if request.method == "List":
+            raise DispatchError("wrong_mode")
+        if request.method == "Audit":
+            raise DispatchError("wrong_mode")
+        raise DispatchError("unknown_method")
+
+    def exchange_frame(self, frame, closed=None):
+        """Answers frame. closed, a threading.Event the receiver sets when the
+        caller's connection closes, and the frame's timeout_ms make the
+        CallContext the handler reads through call_context()."""
+        request = _service_payload(frame)
+        if request.service == "abstraction.facade/endpoint@1":
+            return _describe_endpoint(request, "", "", (self,))
+        if request.service != "abstraction.credentials/manager@1":
+            return _service_reply(request, "", DispatchError("unknown_service"))
+        token = _CALL.set(_call_context(request, closed))
+        try:
+            if request.method == "Store":
+                args = _service_decode(_read_oa_manager_store_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_store(args))
+            if request.method == "Rotate":
+                args = _service_decode(_read_oa_manager_rotate_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_rotate(args))
+            if request.method == "Revoke":
+                args = _service_decode(_read_oa_manager_revoke_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_revoke(args))
+            if request.method == "Metadata":
+                args = _service_decode(_read_oa_manager_metadata_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_metadata(args))
+            if request.method == "List":
+                args = _service_decode(_read_oa_manager_list_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_list(args))
+            if request.method == "Audit":
+                args = _service_decode(_read_oa_manager_audit_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_audit(args))
+            raise DispatchError("unknown_method")
+        except (ServiceError, DispatchError, Refusal) as error:
+            failure = error
+        finally:
+            _CALL.reset(token)
+        return _service_reply(request, "", failure)
+
+    def _invoke_store(self, args):
+        try:
+            result = self.handler.store(args.expected_revision, args.registration, args.wait_ms)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/manager@1", "Store")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ManagerStoreResult, _write_oa_manager_store_result, _read_oa_manager_store_result, "StoreResultV2", result)
+        return payload
+
+    def _invoke_rotate(self, args):
+        try:
+            result = self.handler.rotate(args.expected_revision, args.rotation, args.wait_ms)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/manager@1", "Rotate")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ManagerRotateResult, _write_oa_manager_rotate_result, _read_oa_manager_rotate_result, "RotateResultV2", result)
+        return payload
+
+    def _invoke_revoke(self, args):
+        try:
+            result = self.handler.revoke(args.expected_revision, args.name)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/manager@1", "Revoke")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ManagerRevokeResult, _write_oa_manager_revoke_result, _read_oa_manager_revoke_result, "RevokeResultV2", result)
+        return payload
+
+    def _invoke_metadata(self, args):
+        try:
+            result = self.handler.metadata(args.name)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/manager@1", "Metadata")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ManagerMetadataResult, _write_oa_manager_metadata_result, _read_oa_manager_metadata_result, "MetadataReadResultV2", result)
+        if (result.outcome == "found") != (result.current is not None):
+            raise ServiceError("invalid_result", "")
+        return payload
+
+    def _invoke_list(self, args):
+        try:
+            result = self.handler.list(args.cursor, args.limit)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/manager@1", "List")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ManagerListResult, _write_oa_manager_list_result, _read_oa_manager_list_result, "MetadataPageV2", result)
+        return payload
+
+    def _invoke_audit(self, args):
+        try:
+            result = self.handler.audit(args.cursor, args.max_entries)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/manager@1", "Audit")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ManagerAuditResult, _write_oa_manager_audit_result, _read_oa_manager_audit_result, "AuditPageV2", result)
+        return payload
+
+
+class ApplierV3:
+    """Enforcer-only application of a named credential to one request: the next
+    version of applier@1 and applier@2, executing the route selected by the
+    request. Headers cross only to a designated service."""
+
+    def check(self, usage: UseV2) -> CheckResultV2:
+        """Evaluate whether Apply would succeed on the selected route. Reads no
+        secret."""
+        raise NotImplementedError
+
+    def apply(self, usage: UseV2) -> ApplyResultV2:
+        """Read the secret for one outgoing request. Only a designated enforcer is
+        accepted. resource_profile selects one predecessor's authorization
+        route. Its refusal or outage is final."""
+        raise NotImplementedError
+
+
+class ApplierV3Client(ApplierV3):
+    """Calls abstraction.credentials/applier@3 through a transport that exchanges frames."""
+
+    def __init__(self, transport):
+        self._transport = transport
+
+    def check(self, usage: UseV2) -> CheckResultV2:
+        _service_check("UseV2", usage)
+        _args = _ApplierV3CheckArguments()
+        _args.usage = usage
+        _arguments = _service_encode(_write_oa_applier_v3_check_arguments, _args, 1)
+        _service_decode(_read_oa_applier_v3_check_arguments, _arguments, 1)
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/applier@3", "Check", _arguments), "abstraction.credentials/applier@3", "Check")
+        _result = _service_decode(_read_oa_applier_v3_check_result, _payload, 1)
+        return _result.value
+
+    def apply(self, usage: UseV2) -> ApplyResultV2:
+        _service_check("UseV2", usage)
+        _args = _ApplierV3ApplyArguments()
+        _args.usage = usage
+        _arguments = _service_encode(_write_oa_applier_v3_apply_arguments, _args, 1)
+        _service_decode(_read_oa_applier_v3_apply_arguments, _arguments, 1)
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/applier@3", "Apply", _arguments), "abstraction.credentials/applier@3", "Apply")
+        _result = _service_decode(_read_oa_applier_v3_apply_result, _payload, 1)
+        return _result.value
+
+
+class ApplierV3Dispatcher:
+    """Answers abstraction.credentials/applier@3 frames with handler, an object with ApplierV3's methods.
+
+    Every argument is decoded and validated before the handler is called.
+    A handler's ServiceError becomes the reply's code and message; any other
+    exception reads internal and is written to standard error, and a
+    result the contract refuses reads invalid_result. A handler method
+    ready() returning (bool, str), and describe_metadata() returning
+    (guarantees, capabilities), feed endpoint@1 Describe.
+    """
+
+    def __init__(self, handler):
+        self.handler = handler
+
+    def service_contract(self):
+        """The wire name serve_endpoint routes this dispatcher's frames by."""
+        return "abstraction.credentials/applier@3"
+
+    def describe_service(self):
+        """(contract, ready, why) as abstraction.facade/endpoint@1 Describe lists it."""
+        ready = getattr(self.handler, "ready", None)
+        if ready is None:
+            return "abstraction.credentials/applier@3", True, ""
+        ok, why = ready()
+        return "abstraction.credentials/applier@3", bool(ok), "" if ok else why
+
+    def describe_service_metadata(self):
+        """The handler's optional (guarantees, capabilities) display facts."""
+        metadata = getattr(self.handler, "describe_metadata", None)
+        return metadata() if metadata is not None else ([], {})
+
+    def write_frame(self, frame):
+        request = _service_payload(frame)
+        if request.service != "abstraction.credentials/applier@3":
+            raise DispatchError("unknown_service")
+        if request.method == "Check":
+            raise DispatchError("wrong_mode")
+        if request.method == "Apply":
+            raise DispatchError("wrong_mode")
+        raise DispatchError("unknown_method")
+
+    def exchange_frame(self, frame, closed=None):
+        """Answers frame. closed, a threading.Event the receiver sets when the
+        caller's connection closes, and the frame's timeout_ms make the
+        CallContext the handler reads through call_context()."""
+        request = _service_payload(frame)
+        if request.service == "abstraction.facade/endpoint@1":
+            return _describe_endpoint(request, "", "", (self,))
+        if request.service != "abstraction.credentials/applier@3":
+            return _service_reply(request, "", DispatchError("unknown_service"))
+        token = _CALL.set(_call_context(request, closed))
+        try:
+            if request.method == "Check":
+                args = _service_decode(_read_oa_applier_v3_check_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_check(args))
+            if request.method == "Apply":
+                args = _service_decode(_read_oa_applier_v3_apply_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_apply(args))
+            raise DispatchError("unknown_method")
+        except (ServiceError, DispatchError, Refusal) as error:
+            failure = error
+        finally:
+            _CALL.reset(token)
+        return _service_reply(request, "", failure)
+
+    def _invoke_check(self, args):
+        try:
+            result = self.handler.check(args.usage)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/applier@3", "Check")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ApplierV3CheckResult, _write_oa_applier_v3_check_result, _read_oa_applier_v3_check_result, "CheckResultV2", result)
+        return payload
+
+    def _invoke_apply(self, args):
+        try:
+            result = self.handler.apply(args.usage)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/applier@3", "Apply")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ApplierV3ApplyResult, _write_oa_applier_v3_apply_result, _read_oa_applier_v3_apply_result, "ApplyResultV2", result)
+        return payload
+
+
+class SecretReaderV2:
+    """The next version of reader@1: raw value disclosure to the bound requester
+    under its distinct Read permission."""
+
+    def read(self, name: str) -> SecretReadResultV2:
+        """Read one current saved application secret for the native Program-bound
+        requester under secret.read, as reader@1 Read does."""
+        raise NotImplementedError
+
+
+class SecretReaderV2Client(SecretReaderV2):
+    """Calls abstraction.credentials/reader@2 through a transport that exchanges frames."""
+
+    def __init__(self, transport):
+        self._transport = transport
+
+    def read(self, name: str) -> SecretReadResultV2:
+        _service_check("string", name)
+        _args = _SecretReaderV2ReadArguments()
+        _args.name = name
+        _arguments = _service_encode(_write_oa_secret_reader_v2_read_arguments, _args, 1)
+        _service_decode(_read_oa_secret_reader_v2_read_arguments, _arguments, 1)
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/reader@2", "Read", _arguments), "abstraction.credentials/reader@2", "Read")
+        _result = _service_decode(_read_oa_secret_reader_v2_read_result, _payload, 1)
+        if (_result.value.outcome == "read") != (_result.value.value is not None):
+            raise ServiceError("invalid_result", "")
+        return _result.value
+
+
+class SecretReaderV2Dispatcher:
+    """Answers abstraction.credentials/reader@2 frames with handler, an object with SecretReaderV2's methods.
+
+    Every argument is decoded and validated before the handler is called.
+    A handler's ServiceError becomes the reply's code and message; any other
+    exception reads internal and is written to standard error, and a
+    result the contract refuses reads invalid_result. A handler method
+    ready() returning (bool, str), and describe_metadata() returning
+    (guarantees, capabilities), feed endpoint@1 Describe.
+    """
+
+    def __init__(self, handler):
+        self.handler = handler
+
+    def service_contract(self):
+        """The wire name serve_endpoint routes this dispatcher's frames by."""
+        return "abstraction.credentials/reader@2"
+
+    def describe_service(self):
+        """(contract, ready, why) as abstraction.facade/endpoint@1 Describe lists it."""
+        ready = getattr(self.handler, "ready", None)
+        if ready is None:
+            return "abstraction.credentials/reader@2", True, ""
+        ok, why = ready()
+        return "abstraction.credentials/reader@2", bool(ok), "" if ok else why
+
+    def describe_service_metadata(self):
+        """The handler's optional (guarantees, capabilities) display facts."""
+        metadata = getattr(self.handler, "describe_metadata", None)
+        return metadata() if metadata is not None else ([], {})
+
+    def write_frame(self, frame):
+        request = _service_payload(frame)
+        if request.service != "abstraction.credentials/reader@2":
+            raise DispatchError("unknown_service")
+        if request.method == "Read":
+            raise DispatchError("wrong_mode")
+        raise DispatchError("unknown_method")
+
+    def exchange_frame(self, frame, closed=None):
+        """Answers frame. closed, a threading.Event the receiver sets when the
+        caller's connection closes, and the frame's timeout_ms make the
+        CallContext the handler reads through call_context()."""
+        request = _service_payload(frame)
+        if request.service == "abstraction.facade/endpoint@1":
+            return _describe_endpoint(request, "", "", (self,))
+        if request.service != "abstraction.credentials/reader@2":
+            return _service_reply(request, "", DispatchError("unknown_service"))
+        token = _CALL.set(_call_context(request, closed))
+        try:
+            if request.method == "Read":
+                args = _service_decode(_read_oa_secret_reader_v2_read_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_read(args))
+            raise DispatchError("unknown_method")
+        except (ServiceError, DispatchError, Refusal) as error:
+            failure = error
+        finally:
+            _CALL.reset(token)
+        return _service_reply(request, "", failure)
+
+    def _invoke_read(self, args):
+        try:
+            result = self.handler.read(args.name)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/reader@2", "Read")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_SecretReaderV2ReadResult, _write_oa_secret_reader_v2_read_result, _read_oa_secret_reader_v2_read_result, "SecretReadResultV2", result)
+        if (result.outcome == "read") != (result.value is not None):
+            raise ServiceError("invalid_result", "")
+        return payload
+
+
+class Wrap:
+    """Runtime-internal key wrapping (CRED-W1). Only the program the runtime
+    designates as its model host, bound by native Program proof, may call it;
+    every other caller reads forbidden. No call returns the wrapping key, and
+    Store, Check, Apply and Read never reach it."""
+
+    def wrap_key(self, scope: str, key: bytes, aad: bytes) -> WrapKeyResult:
+        """Wrap one 32-byte data key for scope, the account and app the envelope
+        binds, with aad as associated data. The first call creates the account's
+        wrapping key, kind openabstractions/wrap-key@1, in the platform's
+        credential store."""
+        raise NotImplementedError
+
+    def unwrap_key(self, scope: str, wrapped: bytes, aad: bytes) -> UnwrapKeyResult:
+        """Return the data key WrapKey wrapped with the same scope and aad, or
+        mismatch."""
+        raise NotImplementedError
+
+
+class WrapClient(Wrap):
+    """Calls abstraction.credentials/wrap@1 through a transport that exchanges frames."""
+
+    def __init__(self, transport):
+        self._transport = transport
+
+    def wrap_key(self, scope: str, key: bytes, aad: bytes) -> WrapKeyResult:
+        _service_check("string", scope)
+        _service_check("binary", key)
+        _service_check("binary", aad)
+        _args = _WrapWrapKeyArguments()
+        _args.scope = scope
+        _args.key = key
+        _args.aad = aad
+        _arguments = _service_encode(_write_oa_wrap_wrap_key_arguments, _args, 1)
+        _service_decode(_read_oa_wrap_wrap_key_arguments, _arguments, 1)
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/wrap@1", "WrapKey", _arguments), "abstraction.credentials/wrap@1", "WrapKey")
+        _result = _service_decode(_read_oa_wrap_wrap_key_result, _payload, 1)
+        return _result.value
+
+    def unwrap_key(self, scope: str, wrapped: bytes, aad: bytes) -> UnwrapKeyResult:
+        _service_check("string", scope)
+        _service_check("binary", wrapped)
+        _service_check("binary", aad)
+        _args = _WrapUnwrapKeyArguments()
+        _args.scope = scope
+        _args.wrapped = wrapped
+        _args.aad = aad
+        _arguments = _service_encode(_write_oa_wrap_unwrap_key_arguments, _args, 1)
+        _service_decode(_read_oa_wrap_unwrap_key_arguments, _arguments, 1)
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.credentials/wrap@1", "UnwrapKey", _arguments), "abstraction.credentials/wrap@1", "UnwrapKey")
+        _result = _service_decode(_read_oa_wrap_unwrap_key_result, _payload, 1)
+        return _result.value
+
+
+class WrapDispatcher:
+    """Answers abstraction.credentials/wrap@1 frames with handler, an object with Wrap's methods.
+
+    Every argument is decoded and validated before the handler is called.
+    A handler's ServiceError becomes the reply's code and message; any other
+    exception reads internal and is written to standard error, and a
+    result the contract refuses reads invalid_result. A handler method
+    ready() returning (bool, str), and describe_metadata() returning
+    (guarantees, capabilities), feed endpoint@1 Describe.
+    """
+
+    def __init__(self, handler):
+        self.handler = handler
+
+    def service_contract(self):
+        """The wire name serve_endpoint routes this dispatcher's frames by."""
+        return "abstraction.credentials/wrap@1"
+
+    def describe_service(self):
+        """(contract, ready, why) as abstraction.facade/endpoint@1 Describe lists it."""
+        ready = getattr(self.handler, "ready", None)
+        if ready is None:
+            return "abstraction.credentials/wrap@1", True, ""
+        ok, why = ready()
+        return "abstraction.credentials/wrap@1", bool(ok), "" if ok else why
+
+    def describe_service_metadata(self):
+        """The handler's optional (guarantees, capabilities) display facts."""
+        metadata = getattr(self.handler, "describe_metadata", None)
+        return metadata() if metadata is not None else ([], {})
+
+    def write_frame(self, frame):
+        request = _service_payload(frame)
+        if request.service != "abstraction.credentials/wrap@1":
+            raise DispatchError("unknown_service")
+        if request.method == "WrapKey":
+            raise DispatchError("wrong_mode")
+        if request.method == "UnwrapKey":
+            raise DispatchError("wrong_mode")
+        raise DispatchError("unknown_method")
+
+    def exchange_frame(self, frame, closed=None):
+        """Answers frame. closed, a threading.Event the receiver sets when the
+        caller's connection closes, and the frame's timeout_ms make the
+        CallContext the handler reads through call_context()."""
+        request = _service_payload(frame)
+        if request.service == "abstraction.facade/endpoint@1":
+            return _describe_endpoint(request, "", "", (self,))
+        if request.service != "abstraction.credentials/wrap@1":
+            return _service_reply(request, "", DispatchError("unknown_service"))
+        token = _CALL.set(_call_context(request, closed))
+        try:
+            if request.method == "WrapKey":
+                args = _service_decode(_read_oa_wrap_wrap_key_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_wrap_key(args))
+            if request.method == "UnwrapKey":
+                args = _service_decode(_read_oa_wrap_unwrap_key_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_unwrap_key(args))
+            raise DispatchError("unknown_method")
+        except (ServiceError, DispatchError, Refusal) as error:
+            failure = error
+        finally:
+            _CALL.reset(token)
+        return _service_reply(request, "", failure)
+
+    def _invoke_wrap_key(self, args):
+        try:
+            result = self.handler.wrap_key(args.scope, args.key, args.aad)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/wrap@1", "WrapKey")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_WrapWrapKeyResult, _write_oa_wrap_wrap_key_result, _read_oa_wrap_wrap_key_result, "WrapKeyResult", result)
+        return payload
+
+    def _invoke_unwrap_key(self, args):
+        try:
+            result = self.handler.unwrap_key(args.scope, args.wrapped, args.aad)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.credentials/wrap@1", "UnwrapKey")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_WrapUnwrapKeyResult, _write_oa_wrap_unwrap_key_result, _read_oa_wrap_unwrap_key_result, "UnwrapKeyResult", result)
+        return payload
+
+
+def _write_oa_imported0(out, v, depth):
+    try:
+        out += _dependency_rights._encode_subject_at(v, depth)
+    except _dependency_rights.Refusal as e:
+        raise Refusal(e.word, e.offset) from e
+
+
+def _read_oa_imported0(r):
+    try:
+        v, n = _dependency_rights._decode_subject_at(r.buf[r.pos:], r.depth, r.limit)
+    except _dependency_rights.Refusal as e:
+        raise Refusal(e.word, r.pos + e.offset) from e
+    r.pos += n
+    return v
+
+
+def _write_oa_imported1(out, v, depth):
+    try:
+        out += _dependency_rights._encode_refusal_detail_at(v, depth)
+    except _dependency_rights.Refusal as e:
+        raise Refusal(e.word, e.offset) from e
+
+
+def _read_oa_imported1(r):
+    try:
+        v, n = _dependency_rights._decode_refusal_detail_at(r.buf[r.pos:], r.depth, r.limit)
+    except _dependency_rights.Refusal as e:
+        raise Refusal(e.word, r.pos + e.offset) from e
+    r.pos += n
+    return v
+
+
 _NAMED_IMPORTED = {}
+
+
+def _check_oa_imported0(v, depth, limit):
+    try:
+        _dependency_rights._check_subject(v, depth, limit)
+    except _dependency_rights.Refusal as e:
+        raise Refusal(e.word, e.offset) from e
+
+
+_NAMED_IMPORTED["OAImported0"] = (_Imported0, _check_oa_imported0)
+
+
+def _check_oa_imported1(v, depth, limit):
+    try:
+        _dependency_rights._check_refusal_detail(v, depth, limit)
+    except _dependency_rights.Refusal as e:
+        raise Refusal(e.word, e.offset) from e
+
+
+_NAMED_IMPORTED["OAImported1"] = (_Imported1, _check_oa_imported1)
 
 _NAMED_RECORDS = {
     "Subject": (Subject, [("account", "string", "never"), ("program", "string", "never"), ]),
@@ -5204,6 +10370,20 @@ _NAMED_RECORDS = {
     "SecretValue": (SecretValue, [("name", "string", "never"), ("revision", "string", "never"), ("secret", "binary", "never"), ]),
     "SecretReadResult": (SecretReadResult, [("outcome", "enum", "never"), ("value", "SecretValue", "absent"), ]),
     "MetadataReadResult": (MetadataReadResult, [("outcome", "enum", "never"), ("current", "Metadata", "absent"), ]),
+    "MetadataV2": (MetadataV2, [("name", "string", "never"), ("kind", "string", "never"), ("revision", "string", "never"), ("state", "enum", "never"), ("scope", "Scope", "never"), ("registered_by", "OAImported0", "never"), ("registered", "string", "never"), ("expires", "string", "absent"), ("header", "string", "absent"), ("last_applied", "string", "absent"), ]),
+    "StoreResultV2": (StoreResultV2, [("outcome", "enum", "never"), ("revision", "string", "never"), ("current", "MetadataV2", "absent"), ("availability_cause", "enum", "absent"), ("unlock_prompt", "bool", "zero"), ("retry_after_ms", "i64", "absent"), ("refusal", "OAImported1", "absent"), ]),
+    "RotateResultV2": (RotateResultV2, [("outcome", "enum", "never"), ("revision", "string", "never"), ("current", "MetadataV2", "absent"), ("availability_cause", "enum", "absent"), ("unlock_prompt", "bool", "zero"), ("retry_after_ms", "i64", "absent"), ("refusal", "OAImported1", "absent"), ]),
+    "RevokeResultV2": (RevokeResultV2, [("outcome", "enum", "never"), ("revision", "string", "never"), ("availability_cause", "enum", "absent"), ("unlock_prompt", "bool", "zero"), ("retry_after_ms", "i64", "absent"), ("refusal", "OAImported1", "absent"), ]),
+    "MetadataPageV2": (MetadataPageV2, [("outcome", "enum", "never"), ("limits", "Limits", "never"), ("records", "list<MetadataV2>", "never"), ("next", "string", "never"), ("complete", "bool", "never"), ("availability_cause", "enum", "absent"), ("unlock_prompt", "bool", "zero"), ("retry_after_ms", "i64", "absent"), ("refusal", "OAImported1", "absent"), ]),
+    "AuditEntryV2": (AuditEntryV2, [("sequence", "i64", "never"), ("time", "string", "never"), ("event", "string", "never"), ("name", "string", "never"), ("revision", "string", "never"), ("subject", "OAImported0", "absent"), ("consumer", "string", "absent"), ("target", "string", "absent"), ("outcome", "string", "absent"), ]),
+    "AuditPageV2": (AuditPageV2, [("outcome", "enum", "never"), ("entries", "list<AuditEntryV2>", "never"), ("next", "string", "never"), ("at_end", "bool", "never"), ("availability_cause", "enum", "absent"), ("unlock_prompt", "bool", "zero"), ("retry_after_ms", "i64", "absent"), ("refusal", "OAImported1", "absent"), ]),
+    "MetadataReadResultV2": (MetadataReadResultV2, [("outcome", "enum", "never"), ("current", "MetadataV2", "absent"), ("availability_cause", "enum", "absent"), ("unlock_prompt", "bool", "zero"), ("retry_after_ms", "i64", "absent"), ("refusal", "OAImported1", "absent"), ]),
+    "UseV2": (UseV2, [("subject", "OAImported0", "never"), ("consumer", "string", "never"), ("name", "string", "never"), ("target", "string", "never"), ("challenge", "string", "absent"), ("resource_profile", "string", "never"), ]),
+    "CheckResultV2": (CheckResultV2, [("outcome", "enum", "never"), ("revision", "string", "never"), ("availability_cause", "enum", "absent"), ("unlock_prompt", "bool", "zero"), ("retry_after_ms", "i64", "absent"), ("refusal", "OAImported1", "absent"), ]),
+    "ApplyResultV2": (ApplyResultV2, [("outcome", "enum", "never"), ("revision", "string", "never"), ("headers", "map<string,string>", "zero"), ("availability_cause", "enum", "absent"), ("unlock_prompt", "bool", "zero"), ("retry_after_ms", "i64", "absent"), ("refusal", "OAImported1", "absent"), ]),
+    "SecretReadResultV2": (SecretReadResultV2, [("outcome", "enum", "never"), ("value", "SecretValue", "absent"), ("availability_cause", "enum", "absent"), ("unlock_prompt", "bool", "zero"), ("retry_after_ms", "i64", "absent"), ("refusal", "OAImported1", "absent"), ]),
+    "WrapKeyResult": (WrapKeyResult, [("outcome", "enum", "never"), ("wrapped", "binary", "absent"), ]),
+    "UnwrapKeyResult": (UnwrapKeyResult, [("outcome", "enum", "never"), ("key", "binary", "absent"), ]),
 }
 
 
@@ -5332,6 +10512,62 @@ def _check_secret_read_result(v, depth=0, limit=_DEPTH_LIMIT):
 
 def _check_metadata_read_result(v, depth=0, limit=_DEPTH_LIMIT):
     _named_check("MetadataReadResult", v, depth, min(limit, _DEPTH_LIMIT))
+
+
+def _check_metadata_v2(v, depth=0, limit=_DEPTH_LIMIT):
+    _named_check("MetadataV2", v, depth, min(limit, _DEPTH_LIMIT))
+
+
+def _check_store_result_v2(v, depth=0, limit=_DEPTH_LIMIT):
+    _named_check("StoreResultV2", v, depth, min(limit, _DEPTH_LIMIT))
+
+
+def _check_rotate_result_v2(v, depth=0, limit=_DEPTH_LIMIT):
+    _named_check("RotateResultV2", v, depth, min(limit, _DEPTH_LIMIT))
+
+
+def _check_revoke_result_v2(v, depth=0, limit=_DEPTH_LIMIT):
+    _named_check("RevokeResultV2", v, depth, min(limit, _DEPTH_LIMIT))
+
+
+def _check_metadata_page_v2(v, depth=0, limit=_DEPTH_LIMIT):
+    _named_check("MetadataPageV2", v, depth, min(limit, _DEPTH_LIMIT))
+
+
+def _check_audit_entry_v2(v, depth=0, limit=_DEPTH_LIMIT):
+    _named_check("AuditEntryV2", v, depth, min(limit, _DEPTH_LIMIT))
+
+
+def _check_audit_page_v2(v, depth=0, limit=_DEPTH_LIMIT):
+    _named_check("AuditPageV2", v, depth, min(limit, _DEPTH_LIMIT))
+
+
+def _check_metadata_read_result_v2(v, depth=0, limit=_DEPTH_LIMIT):
+    _named_check("MetadataReadResultV2", v, depth, min(limit, _DEPTH_LIMIT))
+
+
+def _check_use_v2(v, depth=0, limit=_DEPTH_LIMIT):
+    _named_check("UseV2", v, depth, min(limit, _DEPTH_LIMIT))
+
+
+def _check_check_result_v2(v, depth=0, limit=_DEPTH_LIMIT):
+    _named_check("CheckResultV2", v, depth, min(limit, _DEPTH_LIMIT))
+
+
+def _check_apply_result_v2(v, depth=0, limit=_DEPTH_LIMIT):
+    _named_check("ApplyResultV2", v, depth, min(limit, _DEPTH_LIMIT))
+
+
+def _check_secret_read_result_v2(v, depth=0, limit=_DEPTH_LIMIT):
+    _named_check("SecretReadResultV2", v, depth, min(limit, _DEPTH_LIMIT))
+
+
+def _check_wrap_key_result(v, depth=0, limit=_DEPTH_LIMIT):
+    _named_check("WrapKeyResult", v, depth, min(limit, _DEPTH_LIMIT))
+
+
+def _check_unwrap_key_result(v, depth=0, limit=_DEPTH_LIMIT):
+    _named_check("UnwrapKeyResult", v, depth, min(limit, _DEPTH_LIMIT))
 
 
 def _decode_subject_at(data, depth, limit):
@@ -5991,6 +11227,496 @@ def encode_metadata_read_result(v):
 
 def decode_metadata_read_result(data):
     v, n = _decode_metadata_read_result_at(data, 0, _DEPTH_LIMIT)
+    r = _Reader(bytes(data))
+    r.pos = n
+    r.ws()
+    if r.pos != len(r.buf):
+        raise r.refuse("trailing_bytes")
+    return v
+
+
+def _decode_metadata_v2_at(data, depth, limit):
+    r = _Reader(bytes(data))
+    if depth < 0 or limit < 1:
+        raise r.refuse("depth_exceeded")
+    r.depth = depth
+    r.limit = min(limit, _DEPTH_LIMIT)
+    r.ws()
+    v = _read_metadata_v2(r)
+    return v, r.pos
+
+
+def _encode_metadata_v2_at(v, depth):
+    if depth < 0 or depth >= _DEPTH_LIMIT:
+        raise _Reader(b"").refuse("depth_exceeded")
+    _check_metadata_v2(v, depth, _DEPTH_LIMIT)
+    out = bytearray()
+    _write_metadata_v2(out, v, depth)
+    _decode_metadata_v2_at(out, depth, _DEPTH_LIMIT)
+    return bytes(out)
+
+
+def encode_metadata_v2(v):
+    return _encode_metadata_v2_at(v, 0) + "\n".encode()
+
+
+def decode_metadata_v2(data):
+    v, n = _decode_metadata_v2_at(data, 0, _DEPTH_LIMIT)
+    r = _Reader(bytes(data))
+    r.pos = n
+    r.ws()
+    if r.pos != len(r.buf):
+        raise r.refuse("trailing_bytes")
+    return v
+
+
+def _decode_store_result_v2_at(data, depth, limit):
+    r = _Reader(bytes(data))
+    if depth < 0 or limit < 1:
+        raise r.refuse("depth_exceeded")
+    r.depth = depth
+    r.limit = min(limit, _DEPTH_LIMIT)
+    r.ws()
+    v = _read_store_result_v2(r)
+    return v, r.pos
+
+
+def _encode_store_result_v2_at(v, depth):
+    if depth < 0 or depth >= _DEPTH_LIMIT:
+        raise _Reader(b"").refuse("depth_exceeded")
+    _check_store_result_v2(v, depth, _DEPTH_LIMIT)
+    out = bytearray()
+    _write_store_result_v2(out, v, depth)
+    _decode_store_result_v2_at(out, depth, _DEPTH_LIMIT)
+    return bytes(out)
+
+
+def encode_store_result_v2(v):
+    return _encode_store_result_v2_at(v, 0) + "\n".encode()
+
+
+def decode_store_result_v2(data):
+    v, n = _decode_store_result_v2_at(data, 0, _DEPTH_LIMIT)
+    r = _Reader(bytes(data))
+    r.pos = n
+    r.ws()
+    if r.pos != len(r.buf):
+        raise r.refuse("trailing_bytes")
+    return v
+
+
+def _decode_rotate_result_v2_at(data, depth, limit):
+    r = _Reader(bytes(data))
+    if depth < 0 or limit < 1:
+        raise r.refuse("depth_exceeded")
+    r.depth = depth
+    r.limit = min(limit, _DEPTH_LIMIT)
+    r.ws()
+    v = _read_rotate_result_v2(r)
+    return v, r.pos
+
+
+def _encode_rotate_result_v2_at(v, depth):
+    if depth < 0 or depth >= _DEPTH_LIMIT:
+        raise _Reader(b"").refuse("depth_exceeded")
+    _check_rotate_result_v2(v, depth, _DEPTH_LIMIT)
+    out = bytearray()
+    _write_rotate_result_v2(out, v, depth)
+    _decode_rotate_result_v2_at(out, depth, _DEPTH_LIMIT)
+    return bytes(out)
+
+
+def encode_rotate_result_v2(v):
+    return _encode_rotate_result_v2_at(v, 0) + "\n".encode()
+
+
+def decode_rotate_result_v2(data):
+    v, n = _decode_rotate_result_v2_at(data, 0, _DEPTH_LIMIT)
+    r = _Reader(bytes(data))
+    r.pos = n
+    r.ws()
+    if r.pos != len(r.buf):
+        raise r.refuse("trailing_bytes")
+    return v
+
+
+def _decode_revoke_result_v2_at(data, depth, limit):
+    r = _Reader(bytes(data))
+    if depth < 0 or limit < 1:
+        raise r.refuse("depth_exceeded")
+    r.depth = depth
+    r.limit = min(limit, _DEPTH_LIMIT)
+    r.ws()
+    v = _read_revoke_result_v2(r)
+    return v, r.pos
+
+
+def _encode_revoke_result_v2_at(v, depth):
+    if depth < 0 or depth >= _DEPTH_LIMIT:
+        raise _Reader(b"").refuse("depth_exceeded")
+    _check_revoke_result_v2(v, depth, _DEPTH_LIMIT)
+    out = bytearray()
+    _write_revoke_result_v2(out, v, depth)
+    _decode_revoke_result_v2_at(out, depth, _DEPTH_LIMIT)
+    return bytes(out)
+
+
+def encode_revoke_result_v2(v):
+    return _encode_revoke_result_v2_at(v, 0) + "\n".encode()
+
+
+def decode_revoke_result_v2(data):
+    v, n = _decode_revoke_result_v2_at(data, 0, _DEPTH_LIMIT)
+    r = _Reader(bytes(data))
+    r.pos = n
+    r.ws()
+    if r.pos != len(r.buf):
+        raise r.refuse("trailing_bytes")
+    return v
+
+
+def _decode_metadata_page_v2_at(data, depth, limit):
+    r = _Reader(bytes(data))
+    if depth < 0 or limit < 1:
+        raise r.refuse("depth_exceeded")
+    r.depth = depth
+    r.limit = min(limit, _DEPTH_LIMIT)
+    r.ws()
+    v = _read_metadata_page_v2(r)
+    return v, r.pos
+
+
+def _encode_metadata_page_v2_at(v, depth):
+    if depth < 0 or depth >= _DEPTH_LIMIT:
+        raise _Reader(b"").refuse("depth_exceeded")
+    _check_metadata_page_v2(v, depth, _DEPTH_LIMIT)
+    out = bytearray()
+    _write_metadata_page_v2(out, v, depth)
+    _decode_metadata_page_v2_at(out, depth, _DEPTH_LIMIT)
+    return bytes(out)
+
+
+def encode_metadata_page_v2(v):
+    return _encode_metadata_page_v2_at(v, 0) + "\n".encode()
+
+
+def decode_metadata_page_v2(data):
+    v, n = _decode_metadata_page_v2_at(data, 0, _DEPTH_LIMIT)
+    r = _Reader(bytes(data))
+    r.pos = n
+    r.ws()
+    if r.pos != len(r.buf):
+        raise r.refuse("trailing_bytes")
+    return v
+
+
+def _decode_audit_entry_v2_at(data, depth, limit):
+    r = _Reader(bytes(data))
+    if depth < 0 or limit < 1:
+        raise r.refuse("depth_exceeded")
+    r.depth = depth
+    r.limit = min(limit, _DEPTH_LIMIT)
+    r.ws()
+    v = _read_audit_entry_v2(r)
+    return v, r.pos
+
+
+def _encode_audit_entry_v2_at(v, depth):
+    if depth < 0 or depth >= _DEPTH_LIMIT:
+        raise _Reader(b"").refuse("depth_exceeded")
+    _check_audit_entry_v2(v, depth, _DEPTH_LIMIT)
+    out = bytearray()
+    _write_audit_entry_v2(out, v, depth)
+    _decode_audit_entry_v2_at(out, depth, _DEPTH_LIMIT)
+    return bytes(out)
+
+
+def encode_audit_entry_v2(v):
+    return _encode_audit_entry_v2_at(v, 0) + "\n".encode()
+
+
+def decode_audit_entry_v2(data):
+    v, n = _decode_audit_entry_v2_at(data, 0, _DEPTH_LIMIT)
+    r = _Reader(bytes(data))
+    r.pos = n
+    r.ws()
+    if r.pos != len(r.buf):
+        raise r.refuse("trailing_bytes")
+    return v
+
+
+def _decode_audit_page_v2_at(data, depth, limit):
+    r = _Reader(bytes(data))
+    if depth < 0 or limit < 1:
+        raise r.refuse("depth_exceeded")
+    r.depth = depth
+    r.limit = min(limit, _DEPTH_LIMIT)
+    r.ws()
+    v = _read_audit_page_v2(r)
+    return v, r.pos
+
+
+def _encode_audit_page_v2_at(v, depth):
+    if depth < 0 or depth >= _DEPTH_LIMIT:
+        raise _Reader(b"").refuse("depth_exceeded")
+    _check_audit_page_v2(v, depth, _DEPTH_LIMIT)
+    out = bytearray()
+    _write_audit_page_v2(out, v, depth)
+    _decode_audit_page_v2_at(out, depth, _DEPTH_LIMIT)
+    return bytes(out)
+
+
+def encode_audit_page_v2(v):
+    return _encode_audit_page_v2_at(v, 0) + "\n".encode()
+
+
+def decode_audit_page_v2(data):
+    v, n = _decode_audit_page_v2_at(data, 0, _DEPTH_LIMIT)
+    r = _Reader(bytes(data))
+    r.pos = n
+    r.ws()
+    if r.pos != len(r.buf):
+        raise r.refuse("trailing_bytes")
+    return v
+
+
+def _decode_metadata_read_result_v2_at(data, depth, limit):
+    r = _Reader(bytes(data))
+    if depth < 0 or limit < 1:
+        raise r.refuse("depth_exceeded")
+    r.depth = depth
+    r.limit = min(limit, _DEPTH_LIMIT)
+    r.ws()
+    v = _read_metadata_read_result_v2(r)
+    return v, r.pos
+
+
+def _encode_metadata_read_result_v2_at(v, depth):
+    if depth < 0 or depth >= _DEPTH_LIMIT:
+        raise _Reader(b"").refuse("depth_exceeded")
+    _check_metadata_read_result_v2(v, depth, _DEPTH_LIMIT)
+    out = bytearray()
+    _write_metadata_read_result_v2(out, v, depth)
+    _decode_metadata_read_result_v2_at(out, depth, _DEPTH_LIMIT)
+    return bytes(out)
+
+
+def encode_metadata_read_result_v2(v):
+    return _encode_metadata_read_result_v2_at(v, 0) + "\n".encode()
+
+
+def decode_metadata_read_result_v2(data):
+    v, n = _decode_metadata_read_result_v2_at(data, 0, _DEPTH_LIMIT)
+    r = _Reader(bytes(data))
+    r.pos = n
+    r.ws()
+    if r.pos != len(r.buf):
+        raise r.refuse("trailing_bytes")
+    return v
+
+
+def _decode_use_v2_at(data, depth, limit):
+    r = _Reader(bytes(data))
+    if depth < 0 or limit < 1:
+        raise r.refuse("depth_exceeded")
+    r.depth = depth
+    r.limit = min(limit, _DEPTH_LIMIT)
+    r.ws()
+    v = _read_use_v2(r)
+    return v, r.pos
+
+
+def _encode_use_v2_at(v, depth):
+    if depth < 0 or depth >= _DEPTH_LIMIT:
+        raise _Reader(b"").refuse("depth_exceeded")
+    _check_use_v2(v, depth, _DEPTH_LIMIT)
+    out = bytearray()
+    _write_use_v2(out, v, depth)
+    _decode_use_v2_at(out, depth, _DEPTH_LIMIT)
+    return bytes(out)
+
+
+def encode_use_v2(v):
+    return _encode_use_v2_at(v, 0) + "\n".encode()
+
+
+def decode_use_v2(data):
+    v, n = _decode_use_v2_at(data, 0, _DEPTH_LIMIT)
+    r = _Reader(bytes(data))
+    r.pos = n
+    r.ws()
+    if r.pos != len(r.buf):
+        raise r.refuse("trailing_bytes")
+    return v
+
+
+def _decode_check_result_v2_at(data, depth, limit):
+    r = _Reader(bytes(data))
+    if depth < 0 or limit < 1:
+        raise r.refuse("depth_exceeded")
+    r.depth = depth
+    r.limit = min(limit, _DEPTH_LIMIT)
+    r.ws()
+    v = _read_check_result_v2(r)
+    return v, r.pos
+
+
+def _encode_check_result_v2_at(v, depth):
+    if depth < 0 or depth >= _DEPTH_LIMIT:
+        raise _Reader(b"").refuse("depth_exceeded")
+    _check_check_result_v2(v, depth, _DEPTH_LIMIT)
+    out = bytearray()
+    _write_check_result_v2(out, v, depth)
+    _decode_check_result_v2_at(out, depth, _DEPTH_LIMIT)
+    return bytes(out)
+
+
+def encode_check_result_v2(v):
+    return _encode_check_result_v2_at(v, 0) + "\n".encode()
+
+
+def decode_check_result_v2(data):
+    v, n = _decode_check_result_v2_at(data, 0, _DEPTH_LIMIT)
+    r = _Reader(bytes(data))
+    r.pos = n
+    r.ws()
+    if r.pos != len(r.buf):
+        raise r.refuse("trailing_bytes")
+    return v
+
+
+def _decode_apply_result_v2_at(data, depth, limit):
+    r = _Reader(bytes(data))
+    if depth < 0 or limit < 1:
+        raise r.refuse("depth_exceeded")
+    r.depth = depth
+    r.limit = min(limit, _DEPTH_LIMIT)
+    r.ws()
+    v = _read_apply_result_v2(r)
+    return v, r.pos
+
+
+def _encode_apply_result_v2_at(v, depth):
+    if depth < 0 or depth >= _DEPTH_LIMIT:
+        raise _Reader(b"").refuse("depth_exceeded")
+    _check_apply_result_v2(v, depth, _DEPTH_LIMIT)
+    out = bytearray()
+    _write_apply_result_v2(out, v, depth)
+    _decode_apply_result_v2_at(out, depth, _DEPTH_LIMIT)
+    return bytes(out)
+
+
+def encode_apply_result_v2(v):
+    return _encode_apply_result_v2_at(v, 0) + "\n".encode()
+
+
+def decode_apply_result_v2(data):
+    v, n = _decode_apply_result_v2_at(data, 0, _DEPTH_LIMIT)
+    r = _Reader(bytes(data))
+    r.pos = n
+    r.ws()
+    if r.pos != len(r.buf):
+        raise r.refuse("trailing_bytes")
+    return v
+
+
+def _decode_secret_read_result_v2_at(data, depth, limit):
+    r = _Reader(bytes(data))
+    if depth < 0 or limit < 1:
+        raise r.refuse("depth_exceeded")
+    r.depth = depth
+    r.limit = min(limit, _DEPTH_LIMIT)
+    r.ws()
+    v = _read_secret_read_result_v2(r)
+    return v, r.pos
+
+
+def _encode_secret_read_result_v2_at(v, depth):
+    if depth < 0 or depth >= _DEPTH_LIMIT:
+        raise _Reader(b"").refuse("depth_exceeded")
+    _check_secret_read_result_v2(v, depth, _DEPTH_LIMIT)
+    out = bytearray()
+    _write_secret_read_result_v2(out, v, depth)
+    _decode_secret_read_result_v2_at(out, depth, _DEPTH_LIMIT)
+    return bytes(out)
+
+
+def encode_secret_read_result_v2(v):
+    return _encode_secret_read_result_v2_at(v, 0) + "\n".encode()
+
+
+def decode_secret_read_result_v2(data):
+    v, n = _decode_secret_read_result_v2_at(data, 0, _DEPTH_LIMIT)
+    r = _Reader(bytes(data))
+    r.pos = n
+    r.ws()
+    if r.pos != len(r.buf):
+        raise r.refuse("trailing_bytes")
+    return v
+
+
+def _decode_wrap_key_result_at(data, depth, limit):
+    r = _Reader(bytes(data))
+    if depth < 0 or limit < 1:
+        raise r.refuse("depth_exceeded")
+    r.depth = depth
+    r.limit = min(limit, _DEPTH_LIMIT)
+    r.ws()
+    v = _read_wrap_key_result(r)
+    return v, r.pos
+
+
+def _encode_wrap_key_result_at(v, depth):
+    if depth < 0 or depth >= _DEPTH_LIMIT:
+        raise _Reader(b"").refuse("depth_exceeded")
+    _check_wrap_key_result(v, depth, _DEPTH_LIMIT)
+    out = bytearray()
+    _write_wrap_key_result(out, v, depth)
+    _decode_wrap_key_result_at(out, depth, _DEPTH_LIMIT)
+    return bytes(out)
+
+
+def encode_wrap_key_result(v):
+    return _encode_wrap_key_result_at(v, 0) + "\n".encode()
+
+
+def decode_wrap_key_result(data):
+    v, n = _decode_wrap_key_result_at(data, 0, _DEPTH_LIMIT)
+    r = _Reader(bytes(data))
+    r.pos = n
+    r.ws()
+    if r.pos != len(r.buf):
+        raise r.refuse("trailing_bytes")
+    return v
+
+
+def _decode_unwrap_key_result_at(data, depth, limit):
+    r = _Reader(bytes(data))
+    if depth < 0 or limit < 1:
+        raise r.refuse("depth_exceeded")
+    r.depth = depth
+    r.limit = min(limit, _DEPTH_LIMIT)
+    r.ws()
+    v = _read_unwrap_key_result(r)
+    return v, r.pos
+
+
+def _encode_unwrap_key_result_at(v, depth):
+    if depth < 0 or depth >= _DEPTH_LIMIT:
+        raise _Reader(b"").refuse("depth_exceeded")
+    _check_unwrap_key_result(v, depth, _DEPTH_LIMIT)
+    out = bytearray()
+    _write_unwrap_key_result(out, v, depth)
+    _decode_unwrap_key_result_at(out, depth, _DEPTH_LIMIT)
+    return bytes(out)
+
+
+def encode_unwrap_key_result(v):
+    return _encode_unwrap_key_result_at(v, 0) + "\n".encode()
+
+
+def decode_unwrap_key_result(data):
+    v, n = _decode_unwrap_key_result_at(data, 0, _DEPTH_LIMIT)
     r = _Reader(bytes(data))
     r.pos = n
     r.ws()

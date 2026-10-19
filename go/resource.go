@@ -17,11 +17,17 @@ const (
 	ReaderContract             = "abstraction.credentials/reader@1"
 	ScopedHolderContract       = "abstraction.credentials/holder@2"
 	ScopedApplierContract      = "abstraction.credentials/applier@2"
-	ActionSecretRead           = "abstraction.credentials/secret.read"
-	ActionSecretCreate         = "abstraction.credentials/secret.create"
-	ActionSecretRotate         = "abstraction.credentials/secret.rotate"
-	ActionSecretRevoke         = "abstraction.credentials/secret.revoke"
-	ActionSecretMetadataRead   = "abstraction.credentials/secret.metadata.read"
+	// ManagerContract, ApplierV3Contract and ReaderV2Contract are the next
+	// versions of holder@1 and holder@2, applier@1 and applier@2, and
+	// reader@1 (CONTRACT.md CRED-S7).
+	ManagerContract          = "abstraction.credentials/manager@1"
+	ApplierV3Contract        = "abstraction.credentials/applier@3"
+	ReaderV2Contract         = "abstraction.credentials/reader@2"
+	ActionSecretRead         = "abstraction.credentials/secret.read"
+	ActionSecretCreate       = "abstraction.credentials/secret.create"
+	ActionSecretRotate       = "abstraction.credentials/secret.rotate"
+	ActionSecretRevoke       = "abstraction.credentials/secret.revoke"
+	ActionSecretMetadataRead = "abstraction.credentials/secret.metadata.read"
 )
 
 var ErrCredentialTarget = errors.New("credentials: invalid credential target")

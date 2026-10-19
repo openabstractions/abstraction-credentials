@@ -4,6 +4,7 @@
 package credentials
 
 import (
+	"context"
 	"errors"
 	"fmt"
 )
@@ -92,3 +93,19 @@ func (u unreachable) err() error                 { return fmt.Errorf("%w: %v", E
 func (u unreachable) Put(string, []byte) error   { return u.err() }
 func (u unreachable) Get(string) ([]byte, error) { return nil, u.err() }
 func (u unreachable) Delete(string) error        { return u.err() }
+
+// ContextBackend is a Backend whose calls wait for the store no longer than
+// the caller's context allows. A Backend without it answers the plain calls.
+type ContextBackend interface {
+	PutContext(ctx context.Context, key string, secret []byte) error
+	GetContext(ctx context.Context, key string) ([]byte, error)
+	DeleteContext(ctx context.Context, key string) error
+}
+
+// backendGet reads key with the caller's context when the backend takes one.
+func backendGet(ctx context.Context, backend Backend, key string) ([]byte, error) {
+	if c, ok := backend.(ContextBackend); ok {
+		return c.GetContext(ctx, key)
+	}
+	return backend.Get(key)
+}

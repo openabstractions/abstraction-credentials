@@ -176,6 +176,37 @@ func TestNoSecureStoreAndMachineScope(t *testing.T) {
 	}
 }
 
+func TestCredentialTargetsRequireExactHosts(t *testing.T) {
+	h := open(t, Config{Backend: newMemory()})
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, target string
+		scope        []string
+		want         wire.ApplyOutcome
+	}{
+		{"child", "api.example.com", []string{"example.com"}, wire.ApplyOutcomeTargetRefused},
+		{"parent", "example.com", []string{"api.example.com"}, wire.ApplyOutcomeTargetRefused},
+		{"exact", "example.com", []string{"example.com"}, wire.ApplyOutcomeApplied},
+		{"listed-child", "api.example.com", []string{"example.com", "api.example.com"}, wire.ApplyOutcomeApplied},
+	} {
+		reg := registration(tc.name)
+		reg.Scope.Targets = tc.scope
+		if got := h.Store(owner, "", reg); got.Outcome != wire.StoreOutcomeStored {
+			t.Fatalf("%s store: %v", tc.name, got.Outcome)
+		}
+		request := use(tc.name, tc.target)
+		if got := h.Check(ctx, request, permit("permitted")); got.Outcome != tc.want {
+			t.Fatalf("%s Check: %v, want %v", tc.name, got.Outcome, tc.want)
+		}
+		if got := h.Apply(ctx, request, permit("permitted")); got.Outcome != tc.want || (len(got.Headers) > 0) != (tc.want == wire.ApplyOutcomeApplied) {
+			t.Fatalf("%s Apply: %v, %d headers, want %v", tc.name, got.Outcome, len(got.Headers), tc.want)
+		}
+	}
+	if !matchesTarget([]string{"ExAmPlE.com."}, "example.COM") || matchesTarget([]string{"example.com"}, "example.com..") {
+		t.Fatal("host comparison did not fold case and remove one trailing dot")
+	}
+}
+
 func TestApplyLifecycle(t *testing.T) {
 	c := &clock{time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC)}
 	mem := newMemory()
@@ -186,7 +217,7 @@ func TestApplyLifecycle(t *testing.T) {
 	header.Kind, header.Header = "header", "X-Api-Key"
 	h.Store(owner, "", header)
 
-	if r := h.Apply(ctx, use("hf", "cdn-lfs.huggingface.co"), permit("permitted")); r.Outcome != wire.ApplyOutcomeApplied || r.Headers["Authorization"] != "Bearer "+testSecret {
+	if r := h.Apply(ctx, use("hf", "huggingface.co"), permit("permitted")); r.Outcome != wire.ApplyOutcomeApplied || r.Headers["Authorization"] != "Bearer "+testSecret {
 		t.Fatalf("apply: %+v", r.Outcome)
 	}
 	if r := h.Apply(ctx, use("gh", "huggingface.co"), permit("permitted")); r.Outcome != wire.ApplyOutcomeApplied || r.Headers["X-Api-Key"] != testSecret {

@@ -138,9 +138,16 @@ func programEndpoint(t *testing.T) string {
 
 func start(t *testing.T) *fixture {
 	t.Helper()
+	m := &memory{items: map[string][]byte{}}
+	return startWith(t, m, m)
+}
+
+// startWith serves a holder over backend; m is the memory the test inspects.
+func startWith(t *testing.T, m *memory, backend credentials.Backend) *fixture {
+	t.Helper()
 	f := &fixture{endpoint: programEndpoint(t), policy: &policy{rules: map[string]string{}}, errors: &bytes.Buffer{}}
-	f.backend = &memory{items: map[string][]byte{}}
-	holder, err := credentials.Open(credentials.Config{Backend: f.backend})
+	f.backend = m
+	holder, err := credentials.Open(credentials.Config{Backend: backend})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +360,7 @@ func TestApplierServesOnlyDesignatedEnforcers(t *testing.T) {
 	f.register(t, "hf", secret)
 	f.policy.set(f.self.Program, credentials.ActionApply, credentials.ResourceFor("hf"), "permitted")
 	ctx := context.Background()
-	typed := client.NewApplier(f.endpoint)
+	typed := client.NewApplierWithTransport(listen.FrameClient{Endpoint: f.endpoint})
 
 	// The same program, undesignated, is an application: forbidden before any record.
 	for _, u := range []wire.Use{f.usage("hf"), f.usage("missing")} {

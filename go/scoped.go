@@ -39,11 +39,14 @@ func (h *Holder) namedGuard(account, name string, check NamedAuthorizationGuard)
 	return func() AuthorizationOutcome { return check(h.legacyNamedMembership(account, name)) }
 }
 
-func (h *Holder) StoreNamedAuthorized(caller wire.Subject, expected string, reg wire.Registration, guard NamedAuthorizationGuard) wire.StoreResult {
-	return h.register(caller, expected, reg, false, h.namedGuard(caller.Account, reg.Name, guard), false)
+// StoreNamedAuthorized and RotateNamedAuthorized take one optional
+// UnlockWait: a receiving host passes WaitForUnlock for a Store or Rotate it
+// received on the holder endpoint.
+func (h *Holder) StoreNamedAuthorized(caller wire.Subject, expected string, reg wire.Registration, guard NamedAuthorizationGuard, unlock ...UnlockWait) wire.StoreResult {
+	return h.register(caller, expected, reg, false, h.namedGuard(caller.Account, reg.Name, guard), false, unlockWaitOf(unlock))
 }
-func (h *Holder) RotateNamedAuthorized(caller wire.Subject, expected string, rotation wire.Rotation, guard NamedAuthorizationGuard) wire.RotateResult {
-	return h.rotate(caller, expected, rotation, h.namedGuard(caller.Account, rotation.Name, guard), false)
+func (h *Holder) RotateNamedAuthorized(caller wire.Subject, expected string, rotation wire.Rotation, guard NamedAuthorizationGuard, unlock ...UnlockWait) wire.RotateResult {
+	return h.rotate(caller, expected, rotation, h.namedGuard(caller.Account, rotation.Name, guard), false, unlockWaitOf(unlock))
 }
 func (h *Holder) RevokeNamedAuthorized(caller wire.Subject, expected, name string, guard NamedAuthorizationGuard) wire.RevokeResult {
 	return h.revoke(caller, expected, name, h.namedGuard(caller.Account, name, guard), false)
@@ -74,7 +77,9 @@ func (h *Holder) ReadSecret(caller wire.Subject, name string, authorization Scop
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.sweep(caller.Account)
+	if h.sweep(caller.Account) != nil {
+		return refuse(wire.SecretReadOutcomeUnavailable)
+	}
 	if decision := runGuard(guard); decision != Authorized {
 		return refuse(readAuthorization(decision))
 	}
@@ -86,7 +91,7 @@ func (h *Holder) ReadSecret(caller wire.Subject, name string, authorization Scop
 		return refuse(wire.SecretReadOutcomeUnknown)
 	}
 	if r.State != "active" {
-		v, ok := wire.ParseSecretReadOutcome(string(r.State))
+		v, ok := wire.ParseSecretReadOutcome(string(publicState(r)))
 		if !ok {
 			v = wire.SecretReadOutcomeUnavailable
 		}
@@ -103,22 +108,24 @@ func (h *Holder) ReadSecret(caller wire.Subject, name string, authorization Scop
 	if decision := runGuard(guard); decision != Authorized {
 		return refuse(readAuthorization(decision))
 	}
-	h.sweep(caller.Account)
+	if h.sweep(caller.Account) != nil {
+		return refuse(wire.SecretReadOutcomeUnavailable)
+	}
 	r = h.state.Accounts[caller.Account][name]
 	if r == nil {
 		return refuse(wire.SecretReadOutcomeUnknown)
 	}
 	if r.State != "active" {
-		v, ok := wire.ParseSecretReadOutcome(string(r.State))
+		v, ok := wire.ParseSecretReadOutcome(string(publicState(r)))
 		if !ok {
 			v = wire.SecretReadOutcomeUnavailable
 		}
 		return refuse(v)
 	}
 	if errors.Is(err, ErrNotFound) {
-		r.State = "lost"
-		h.report(h.save())
-		h.appendAudit(caller.Account, wire.AuditEntry{Event: "lost", Name: name, Revision: r.Revision})
+		if h.saveLost(caller.Account, r) != nil {
+			return refuse(wire.SecretReadOutcomeUnavailable)
+		}
 		return refuse(wire.SecretReadOutcomeLost)
 	}
 	if err != nil || len(secret) < 1 || len(secret) > MaxSecretBytes || len(secret) > backend.MaxSecretBytes() {
@@ -130,7 +137,9 @@ func (h *Holder) ReadSecret(caller wire.Subject, name string, authorization Scop
 		h.reportBackend("read_get", err)
 		return refuse(wire.SecretReadOutcomeUnavailable)
 	}
-	h.appendAudit(caller.Account, wire.AuditEntry{Event: "read", Name: name, Revision: r.Revision, Subject: subjectPtr(caller), Outcome: "read"})
+	if h.saveAudit(caller.Account, wire.AuditEntry{Event: "read", Name: name, Revision: r.Revision, Subject: subjectPtr(caller), Outcome: "read"}) != nil {
+		return refuse(wire.SecretReadOutcomeUnavailable)
+	}
 	return wire.SecretReadResult{Outcome: wire.SecretReadOutcomeRead, Value: &wire.SecretValue{Name: name, Revision: r.Revision, Secret: slices.Clone(secret)}}
 }
 
@@ -156,7 +165,9 @@ func (h *Holder) Metadata(caller wire.Subject, name string, authorization Scoped
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.sweep(caller.Account)
+	if h.sweep(caller.Account) != nil {
+		return refuse(wire.MetadataReadOutcomeUnavailable)
+	}
 	if decision := runGuard(guard); decision != Authorized {
 		return refuse(mapAuthorization(decision))
 	}
@@ -173,10 +184,10 @@ func (h *Holder) Metadata(caller wire.Subject, name string, authorization Scoped
 // Authorized variants share the legacy mutation bodies and preserve their
 // collection. A receiving host supplies the final concrete block-fence guard.
 func (h *Holder) StoreAuthorized(caller wire.Subject, expected string, reg wire.Registration, guard AuthorizationGuard) wire.StoreResult {
-	return h.register(caller, expected, reg, false, guard, false)
+	return h.register(caller, expected, reg, false, guard, false, UnlockWait{})
 }
 func (h *Holder) RotateAuthorized(caller wire.Subject, expected string, rotation wire.Rotation, guard AuthorizationGuard) wire.RotateResult {
-	return h.rotate(caller, expected, rotation, guard, false)
+	return h.rotate(caller, expected, rotation, guard, false, UnlockWait{})
 }
 func (h *Holder) RevokeAuthorized(caller wire.Subject, expected, name string, guard AuthorizationGuard) wire.RevokeResult {
 	return h.revoke(caller, expected, name, guard, false)
@@ -185,11 +196,11 @@ func (h *Holder) RevokeAuthorized(caller wire.Subject, expected, name string, gu
 // Optional evidence belongs to this call and is overwritten by each quiet
 // guard invocation. It preserves CRED-A5 Rights detail without changing grants.
 func (h *Holder) CheckAuthorized(ctx context.Context, use wire.Use, decide Decider, guard AuthorizationGuard, evidence ...*Authorization) wire.CheckResult {
-	outcome, revision, _ := h.evaluate(ctx, use, decide, false, guard, false, useEvidence(evidence))
+	outcome, revision, _ := h.evaluate(ctx, use, decide, false, guard, false, useEvidence(evidence), false)
 	return wire.CheckResult{Outcome: outcome, Revision: revision}
 }
 func (h *Holder) ApplyAuthorized(ctx context.Context, use wire.Use, decide Decider, guard AuthorizationGuard, evidence ...*Authorization) wire.ApplyResult {
-	outcome, revision, headers := h.evaluate(ctx, use, decide, true, guard, false, useEvidence(evidence))
+	outcome, revision, headers := h.evaluate(ctx, use, decide, true, guard, false, useEvidence(evidence), false)
 	return wire.ApplyResult{Outcome: outcome, Revision: revision, Headers: headers}
 }
 
@@ -200,7 +211,9 @@ func useEvidence(evidence []*Authorization) *Authorization {
 	return nil
 }
 
-func (h *Holder) StoreScoped(caller wire.Subject, expected string, reg wire.Registration, authorization ScopedAuthorization) wire.StoreResult {
+// StoreScoped and RotateScoped take one optional UnlockWait, as
+// StoreNamedAuthorized does.
+func (h *Holder) StoreScoped(caller wire.Subject, expected string, reg wire.Registration, authorization ScopedAuthorization, unlock ...UnlockWait) wire.StoreResult {
 	guard, admission := authorization.prepare()
 	if admission != Authorized {
 		clear(reg.Secret)
@@ -209,9 +222,9 @@ func (h *Holder) StoreScoped(caller wire.Subject, expected string, reg wire.Regi
 		}
 		return wire.StoreResult{Outcome: wire.StoreOutcomeUnavailable}
 	}
-	return h.register(caller, expected, reg, false, guard, true)
+	return h.register(caller, expected, reg, false, guard, true, unlockWaitOf(unlock))
 }
-func (h *Holder) RotateScoped(caller wire.Subject, expected string, rotation wire.Rotation, authorization ScopedAuthorization) wire.RotateResult {
+func (h *Holder) RotateScoped(caller wire.Subject, expected string, rotation wire.Rotation, authorization ScopedAuthorization, unlock ...UnlockWait) wire.RotateResult {
 	guard, admission := authorization.prepare()
 	if admission != Authorized {
 		clear(rotation.Secret)
@@ -220,7 +233,7 @@ func (h *Holder) RotateScoped(caller wire.Subject, expected string, rotation wir
 		}
 		return wire.RotateResult{Outcome: wire.RotateOutcomeUnavailable}
 	}
-	return h.rotate(caller, expected, rotation, guard, true)
+	return h.rotate(caller, expected, rotation, guard, true, unlockWaitOf(unlock))
 }
 func (h *Holder) RevokeScoped(caller wire.Subject, expected, name string, authorization ScopedAuthorization) wire.RevokeResult {
 	guard, admission := authorization.prepare()
@@ -257,9 +270,12 @@ func (h *Holder) evaluateScoped(ctx context.Context, use wire.Use, authorization
 		if detail == "" {
 			detail = outcome.String()
 		}
-		h.appendAudit(use.Subject.Account, wire.AuditEntry{Event: "refused", Name: use.Name, Subject: subjectPtr(use.Subject), Consumer: use.Consumer, Target: use.Target, Outcome: detail})
+		err := h.saveAudit(use.Subject.Account, wire.AuditEntry{Event: "refused", Name: use.Name, Subject: subjectPtr(use.Subject), Consumer: use.Consumer, Target: use.Target, Outcome: detail})
 		h.mu.Unlock()
+		if err != nil {
+			return wire.ApplyOutcomeUnavailable, "", nil
+		}
 		return outcome, "", nil
 	}
-	return h.evaluate(ctx, use, func(context.Context, wire.Subject, string, string) (string, error) { return "permitted", nil }, read, guard, true, &evidence)
+	return h.evaluate(ctx, use, func(context.Context, wire.Subject, string, string) (string, error) { return "permitted", nil }, read, guard, true, &evidence, false)
 }

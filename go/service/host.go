@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	rightsclient "github.com/openabstractions/abstraction-rights/go/client"
+	"github.com/openabstractions/abstraction-rights/go/service/enforce"
 	"os/user"
 	"sync"
 	"time"
@@ -45,6 +46,11 @@ type Host struct {
 	// OnError and do not undo the stored credential.
 	OnStored      func(context.Context, wire.Subject, string) error
 	Authorization AuthorizationConfig
+	// KeyWrapCaller designates the one program that may call wrap@1, the
+	// runtime's model host (CRED-W1). It receives the Program-proven peer,
+	// must honor ctx and be safe for concurrent calls. Nil refuses every
+	// wrap@1 call. Assign before Serve.
+	KeyWrapCaller func(ctx context.Context, peer *identity.Peer) bool
 }
 
 // Listen requires an explicit holder and decision function. A nil enforcer
@@ -67,6 +73,9 @@ func Listen(endpoint string, holder *credentials.Holder, decide credentials.Deci
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Host{listener: listen.Sessions(l, listen.SessionOptions{MaxSessions: 32}), owner: owner.Uid, holder: holder, decide: decide, enforcer: enforcer, ctx: ctx, cancel: cancel, slots: listen.NewCallAdmission(32)}, nil
 }
+
+// KeyWrapAvailable reports whether a wrap@1 caller designation is configured.
+func (h *Host) KeyWrapAvailable() bool { return h.KeyWrapCaller != nil }
 
 // ApplierAvailable reports whether an enforcer designation is configured.
 func (h *Host) ApplierAvailable() bool { return h.enforcer != nil }
@@ -112,15 +121,36 @@ func (h *Host) Serve(ctx context.Context) error {
 			defer h.workers.Done()
 			defer release()
 			defer conn.Close()
-			callCtx, cancel := context.WithTimeout(h.ctx, 5*time.Second)
+			// The request is read within the call budget. A manager@1 Store or
+			// Rotate then runs as long as its caller's wait (CRED-B4); every
+			// other call keeps the call budget.
+			callCtx, cancel := context.WithTimeout(h.ctx, callCeiling)
 			defer cancel()
+			receiving := time.AfterFunc(callBudget, func() { conn.Close() })
 			call, err := listen.ReceiveFramed(callCtx, conn, listen.Program, MaxFrameBytes)
 			if call != nil {
 				defer call.Close()
 				defer clear(call.Frame)
 			}
+			if !receiving.Stop() && err == nil {
+				err = context.DeadlineExceeded
+			}
 			if err == nil {
-				base := receiver{host: h, call: call, ctx: callCtx}
+				budget := callCtx
+				if !callerTimed(call.Frame) {
+					var end context.CancelFunc
+					budget, end = context.WithTimeout(callCtx, callBudget)
+					defer end()
+				}
+				base := receiver{host: h, call: call, ctx: budget}
+				contract, _, _ := wire.ServiceMethod(call.Frame)
+				switch contract {
+				case credentials.ManagerContract, credentials.ApplierV3Contract, credentials.ReaderV2Contract:
+					base.refusal = &refusalEvidence{}
+					if track := h.Authorization.TrackRefusalQuestions; track != nil {
+						base.ctx, base.refusal.question = track(base.ctx)
+					}
+				}
 				reader := &secretReaderReceiver{receiver: base}
 				defer func() { clear(reader.value) }()
 				var reply []byte
@@ -129,10 +159,18 @@ func (h *Host) Serve(ctx context.Context) error {
 					&wire.ApplierDispatcher{Handler: &applierReceiver{base}},
 					&wire.SecretReaderDispatcher{Handler: reader},
 					&wire.ScopedHolderDispatcher{Handler: &scopedHolderReceiver{base}},
-					&wire.ScopedApplierDispatcher{Handler: &scopedApplierReceiver{applierReceiver{base}}})
+					&wire.ScopedApplierDispatcher{Handler: &scopedApplierReceiver{applierReceiver{base}}},
+					&wire.ManagerDispatcher{Handler: &managerReceiver{holderReceiver{base}}},
+					&wire.ApplierV3Dispatcher{Handler: &applierV3Receiver{applierReceiver{base}}},
+					&wire.SecretReaderV2Dispatcher{Handler: &secretReaderV2Receiver{reader}},
+					&wire.WrapDispatcher{Handler: &wrapReceiver{base}})
 				defer clear(reply)
 				if err == nil {
+					// The reply is written, and the caller's close awaited,
+					// within the call budget whatever the call's own budget.
+					replying := time.AfterFunc(callBudget, func() { conn.Close() })
 					err = call.Reply(reply)
+					replying.Stop()
 				}
 			}
 			if err != nil && h.OnError != nil && h.ctx.Err() == nil {
@@ -146,6 +184,10 @@ type receiver struct {
 	host *Host
 	call *listen.FramedCall
 	ctx  context.Context
+	// rightsOutage marks a next-version call whose rights decision could not
+	// be made, so its unavailable result names no store cause.
+	rightsOutage bool
+	refusal      *refusalEvidence
 }
 
 // SubjectFromPeer is identity.SubjectOf at listen.Program, in the credentials
@@ -183,14 +225,19 @@ func (r *holderReceiver) authorize(action string) (wire.Subject, string) {
 		if err != nil && r.host.OnError != nil {
 			r.host.OnError(err)
 		}
+		r.observeAuthorization(action, credentials.Authorization{Outcome: credentials.AuthorizationUnavailable})
 		return wire.Subject{}, "unavailable"
 	}
 	outcome, _ := rightsclient.ParseDecisionOutcome(word)
 	switch {
 	case outcome == rightsclient.DecisionOutcomePermitted:
-	case rightsclient.Evaluated(outcome):
+	case enforce.Evaluated(outcome):
+		if r.call.Recheck() == nil {
+			r.observeAuthorization(action, credentials.Authorization{Outcome: credentials.AuthorizationDenied, RightsOutcome: word})
+		}
 		return wire.Subject{}, "forbidden"
 	default:
+		r.observeAuthorization(action, credentials.Authorization{Outcome: credentials.AuthorizationUnavailable})
 		return wire.Subject{}, "unavailable"
 	}
 	if r.call.Recheck() != nil {
@@ -242,7 +289,7 @@ func (r *holderReceiver) Store(expected string, reg wire.Registration) (wire.Sto
 		clear(reg.Secret)
 		return wire.StoreResult{Outcome: storeRefusal(refusal)}, nil
 	}
-	result := r.host.holder.StoreNamedAuthorized(subject, expected, reg, guard)
+	result := r.host.holder.StoreNamedAuthorized(subject, expected, reg, guard, credentials.WaitForUnlock(r.ctx, 0))
 	if result.Outcome == wire.StoreOutcomeStored && r.host.OnStored != nil {
 		if err := r.host.OnStored(r.ctx, subject, reg.Name); err != nil && r.host.OnError != nil {
 			r.host.OnError(err)
@@ -257,7 +304,7 @@ func (r *holderReceiver) Rotate(expected string, rotation wire.Rotation) (wire.R
 		clear(rotation.Secret)
 		return wire.RotateResult{Outcome: rotateRefusal(refusal)}, nil
 	}
-	return r.host.holder.RotateNamedAuthorized(subject, expected, rotation, guard), nil
+	return r.host.holder.RotateNamedAuthorized(subject, expected, rotation, guard, credentials.WaitForUnlock(r.ctx, 0)), nil
 }
 
 func (r *holderReceiver) Revoke(expected, name string) (wire.RevokeResult, error) {
@@ -291,7 +338,7 @@ func (r *applierReceiver) designated(use wire.Use) bool {
 		return false
 	}
 	_, peer, ok := r.caller()
-	if !ok || use.Subject.Account != r.host.owner || !identity.ValidSubjectProgram(use.Subject.Program) {
+	if !ok || use.Subject.Account != r.host.owner || !identity.ValidCallerProgram(use.Subject.Program) {
 		return false
 	}
 	if !r.host.enforcer(r.ctx, peer, use.Consumer, use.Name) || r.ctx.Err() != nil {

@@ -2,9 +2,12 @@ package credentials
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -35,44 +38,7 @@ func holdStateWithoutDeleteShare(t *testing.T, path string) func() {
 	return release
 }
 
-func TestHolderStateRenameRetriesAfterReaderReleases(t *testing.T) {
-	dir := t.TempDir()
-	from, to := filepath.Join(dir, "staged"), filepath.Join(dir, "holder.json")
-	for path, data := range map[string]string{from: "new", to: "old"} {
-		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	release := holdStateWithoutDeleteShare(t, to)
-	started := time.Now()
-	calls := 0
-	err := retryStateRename(func() error {
-		calls++
-		err := os.Rename(from, to)
-		if calls <= 3 {
-			if !errors.Is(err, windows.ERROR_ACCESS_DENIED) && !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
-				t.Fatalf("held destination rename: %v", err)
-			}
-			if calls == 3 {
-				if elapsed := time.Since(started); elapsed < 100*time.Millisecond {
-					t.Fatalf("held destination stopped blocking after only %v", elapsed)
-				}
-				release()
-			}
-		} else if err != nil {
-			t.Fatalf("rename after releasing destination: %v", err)
-		}
-		return err
-	})
-	if err != nil || calls != 4 {
-		t.Fatalf("replacement after reader released: %d attempts, %v", calls, err)
-	}
-	if got, err := os.ReadFile(to); err != nil || string(got) != "new" {
-		t.Fatalf("replacement readback: %q, %v", got, err)
-	}
-}
-
-func TestHolderStateRenamePersistentDenialPreservesRegistration(t *testing.T) {
+func TestHolderStateDenialReturnsAtOnceAndPreservesRegistration(t *testing.T) {
 	dir := t.TempDir()
 	state := filepath.Join(dir, "holder.json")
 	backend := newMemory()
@@ -86,8 +52,13 @@ func TestHolderStateRenamePersistentDenialPreservesRegistration(t *testing.T) {
 		t.Fatal(err)
 	}
 	holdStateWithoutDeleteShare(t, state)
+	started := time.Now()
 	if got := h.Store(owner, "", registration("blocked")); got.Outcome != wire.StoreOutcomeUnavailable {
 		t.Fatalf("locked state registration: %v", got.Outcome)
+	}
+	// The removed retry waited 500 ms before it gave up.
+	if elapsed := time.Since(started); elapsed >= 500*time.Millisecond {
+		t.Fatalf("a held state refused its replace only after %v", elapsed)
 	}
 	if !errors.Is(reported, windows.ERROR_ACCESS_DENIED) && !errors.Is(reported, windows.ERROR_SHARING_VIOLATION) {
 		t.Fatalf("expected a Windows access denial or sharing violation, got %v", reported)
@@ -97,5 +68,55 @@ func TestHolderStateRenamePersistentDenialPreservesRegistration(t *testing.T) {
 	}
 	if leaves, err := os.ReadDir(dir); err != nil || len(leaves) != 1 || leaves[0].Name() != "holder.json" {
 		t.Fatalf("failed replacement left temporary state: %v, %v", leaves, err)
+	}
+}
+
+func TestHolderStateReplacementKeepsHeldReader(t *testing.T) {
+	dir := t.TempDir()
+	root := openHolderStateRoot(dir)
+	if root == nil {
+		t.Fatal("the test needs a proved local state directory")
+	}
+	if err := root.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "holder.json")
+	cfg := Config{StatePath: path}
+	h := open(t, cfg)
+	records := map[string]*record{
+		"first": {Name: "first", State: wire.StateActive, Key: "fixture-first"},
+	}
+	h.state.Accounts["fixture"] = records
+	if err := h.save(); err != nil {
+		t.Fatal(err)
+	}
+
+	held, err := openHolderState(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	records["second"] = &record{Name: "second", State: wire.StateActive, Key: "fixture-second"}
+	if err := h.save(); err != nil {
+		t.Fatalf("replace state with the old reader still open: %v", err)
+	}
+
+	data, err := io.ReadAll(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var previous stateFile
+	if err := json.Unmarshal(data, &previous); err != nil {
+		t.Fatal(err)
+	}
+	if got := previous.Accounts["fixture"]; previous.Version != 1 || len(got) != 1 || got["first"] == nil {
+		t.Fatal("the held reader did not retain the previous state")
+	}
+	current := open(t, cfg)
+	if got := current.state.Accounts["fixture"]; current.state.Version != 1 || len(got) != 2 || got["first"] == nil || got["second"] == nil {
+		t.Fatal("the holder did not open the successor state")
+	}
+	if keys, err := storeKeys(dir); err != nil || !slices.Equal(keys, []string{"fixture-first", "fixture-second"}) {
+		t.Fatalf("migration did not read the successor keys: %v", err)
 	}
 }

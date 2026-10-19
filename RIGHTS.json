@@ -22,7 +22,7 @@
         "enforced_by": [
           "abstraction.credentials/applier@1"
         ],
-        "disclosure": "Use a named credential for one request through a designated service to the currently registered hosts and descendant subdomains. Check reads no secret; Apply gives headers only to the designated service.",
+        "disclosure": "Use a named credential for one request through a designated service to an explicitly registered host. Check reads no secret. Apply gives headers only to the designated service.",
         "lifecycle": "One account-owned credential name slot. The grant follows rotation and a recreated registration with its current hosts/consumers. It grants no holder management and freezes no current restrictions.",
         "first_use": "exact",
         "served": true

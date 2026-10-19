@@ -381,10 +381,20 @@ func TestCredentialManagerAcrossProcesses(t *testing.T) {
 	}
 }
 
-// TestCredentialManagerLockWaitIsOneDeadlinePerCall holds the session mutex
-// and starts three Gets: each reads unavailable within one storeLockWait of
-// its own start, rather than waiting its turn in the process queue first.
-func TestCredentialManagerLockWaitIsOneDeadlinePerCall(t *testing.T) {
+// lockTestWait is a caller deadline a tenth of the test's remaining time.
+func lockTestWait(t *testing.T) time.Duration {
+	if deadline, ok := t.Deadline(); ok {
+		return time.Until(deadline) / 10
+	}
+	t.Fatal("the test has no deadline to derive its waits from")
+	return 0
+}
+
+// TestCredentialManagerLockWaitEndsWithTheCallerNamingTheHolder holds the
+// session mutex past the callers' deadline, as another OA process does, and
+// starts three Gets: each returns unavailable within its own context's
+// deadline, naming the mutex holder or the call of this process ahead of it.
+func TestCredentialManagerLockWaitEndsWithTheCallerNamingTheHolder(t *testing.T) {
 	backend, err := NewCredentialManager()
 	if err != nil {
 		t.Fatal(err)
@@ -393,15 +403,13 @@ func TestCredentialManagerLockWaitIsOneDeadlinePerCall(t *testing.T) {
 	if h == 0 {
 		t.Skip("the session mutex could not be opened")
 	}
-	saved := storeLockWait
-	storeLockWait = 500 * time.Millisecond
-	t.Cleanup(func() { storeLockWait = saved })
+	wait := lockTestWait(t)
 	held, release, done := make(chan error, 1), make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
-		if event, err := windows.WaitForSingleObject(h, 30000); err != nil || (event != windows.WAIT_OBJECT_0 && event != windows.WAIT_ABANDONED) {
+		if event, err := windows.WaitForSingleObject(h, uint32(wait.Milliseconds())); err != nil || (event != windows.WAIT_OBJECT_0 && event != windows.WAIT_ABANDONED) {
 			held <- fmt.Errorf("hold the session mutex: %d %v", event, err)
 			return
 		}
@@ -414,15 +422,25 @@ func TestCredentialManagerLockWaitIsOneDeadlinePerCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	namespace, _ := testNamespace(t, backend)
+	// The session mutex is the account's, shared with every OA process of
+	// this logon session: the test holds it for a short slice of its time.
+	callerWait := wait / 100
 	var wg sync.WaitGroup
 	results := make([]error, 3)
 	for i := range results {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), callerWait)
+			defer cancel()
 			start := time.Now()
-			_, err := backend.Get(namespace + "/absent")
-			if elapsed := time.Since(start); !errors.Is(err, ErrUnavailable) || elapsed > storeLockWait*8/5 {
+			_, err := backend.(ContextBackend).GetContext(ctx, namespace+"/absent")
+			elapsed := time.Since(start)
+			named := err != nil && (strings.Contains(err.Error(), "held by another program of this logon session") ||
+				strings.Contains(err.Error(), "held by CredReadW of this process since") ||
+				// The slot changed hands as this caller's deadline came.
+				strings.Contains(err.Error(), "held by a call of this process"))
+			if !errors.Is(err, ErrUnavailable) || !named || elapsed > callerWait*2 {
 				results[i] = fmt.Errorf("Get %d: %v after %v", i, err, elapsed)
 			}
 		}(i)

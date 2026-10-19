@@ -12,16 +12,11 @@ import (
 	"github.com/openabstractions/abstraction-identity/listen"
 )
 
-// ErrInconsistent is a reply whose outcome and fields contradict the contract.
-var ErrInconsistent = errors.New("credentials client: inconsistent reply")
+// errInconsistent is a reply whose outcome and fields contradict the contract.
+var errInconsistent = errors.New("credentials client: inconsistent reply")
 
 // Holder calls abstraction.credentials/holder@1.
 type Holder struct{ transport listen.FrameClient }
-
-// NewHolder binds an explicit endpoint.
-func NewHolder(endpoint string) *Holder {
-	return NewHolderWithTransport(listen.FrameClient{Endpoint: endpoint})
-}
 
 // NewHolderWithTransport retains the caller's endpoint, server trust and limits.
 func NewHolderWithTransport(transport listen.FrameClient) *Holder {
@@ -32,7 +27,7 @@ func check(ok bool) error {
 	if ok {
 		return nil
 	}
-	return ErrInconsistent
+	return errInconsistent
 }
 
 // Store registers one secret by name. The caller zeroes the secret after the
@@ -100,11 +95,6 @@ func (c *Holder) Audit(ctx context.Context, cursor string, maxEntries int64) (wi
 // Applier calls abstraction.credentials/applier@1. Only a designated enforcer
 // program receives anything except forbidden.
 type Applier struct{ transport listen.FrameClient }
-
-// NewApplier binds an explicit endpoint.
-func NewApplier(endpoint string) *Applier {
-	return NewApplierWithTransport(listen.FrameClient{Endpoint: endpoint})
-}
 
 // NewApplierWithTransport retains the caller's endpoint, server trust and limits.
 func NewApplierWithTransport(transport listen.FrameClient) *Applier {

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"github.com/openabstractions/abstraction-identity/listen"
 	"os"
 	"os/user"
 	"sync/atomic"
@@ -67,7 +68,7 @@ func TestLegacyExcludedSlotUsesConservativeFence(t *testing.T) {
 			t.Error(e)
 		}
 	})
-	old := client.NewHolder(endpoint)
+	old := client.NewHolderWithTransport(listen.FrameClient{Endpoint: endpoint})
 	if r, e := old.Rotate(ctx, local.Revision, wire.Rotation{Name: "runtime-key", Secret: []byte("replacement")}); e != nil || r.Outcome != wire.RotateOutcomeForbidden || r.Current != nil || r.Revision != "" {
 		t.Fatal("excluded rotation bypassed fence or disclosed state")
 	}
@@ -132,7 +133,7 @@ func TestLegacyApplierAdmissionPrecedesFinalQuietFence(t *testing.T) {
 			t.Error(e)
 		}
 	})
-	old := client.NewApplier(endpoint)
+	old := client.NewApplierWithTransport(listen.FrameClient{Endpoint: endpoint})
 	use := wire.Use{Subject: self, Consumer: "abstraction.download/http-execution@1", Name: "alpha", Target: "huggingface.co"}
 	if r, e := old.Check(ctx, use); e != nil || r.Outcome != wire.ApplyOutcomeNotPermitted {
 		t.Fatal("missing Check did not refuse")

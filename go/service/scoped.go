@@ -34,6 +34,9 @@ type AuthorizationConfig struct {
 	Admit  ScopedDecision
 	Quiet  ScopedDecision
 	Legacy LegacyDecision
+	// TrackRefusalQuestions binds collection to one next-version native call.
+	// The returned lookup names a still-pending question for the actual subject.
+	TrackRefusalQuestions func(context.Context) (context.Context, func(wire.Subject) string)
 }
 
 func (h *Host) ScopedAvailable() bool {
@@ -58,22 +61,22 @@ func (r *receiver) scoped(subject wire.Subject, action, profile, name string) (c
 	_, peer, _ := r.caller()
 	invoke := func(check ScopedDecision, expected string) credentials.Authorization {
 		if !r.host.ScopedAvailable() {
-			return credentials.Authorization{Outcome: credentials.AuthorizationUnavailable}
+			return r.observeAuthorization(action, credentials.Authorization{Outcome: credentials.AuthorizationUnavailable})
 		}
 		if !r.bound(subject) {
-			return credentials.Authorization{Outcome: credentials.AuthorizationDenied}
+			return r.forgetAuthorization()
 		}
 		if check == nil {
-			return credentials.Authorization{Outcome: credentials.AuthorizationUnavailable}
+			return r.observeAuthorization(action, credentials.Authorization{Outcome: credentials.AuthorizationUnavailable})
 		}
 		v := check(context.WithValue(r.ctx, nativePeerContextKey{}, peer), subject, op, expected)
 		if r.ctx.Err() != nil {
-			return credentials.Authorization{Outcome: credentials.AuthorizationUnavailable}
+			return r.observeAuthorization(action, credentials.Authorization{Outcome: credentials.AuthorizationUnavailable})
 		}
 		if !r.bound(subject) {
-			return credentials.Authorization{Outcome: credentials.AuthorizationDenied}
+			return r.forgetAuthorization()
 		}
-		return v
+		return r.observeAuthorization(action, v)
 	}
 	return credentials.ScopedAuthorization{
 		Admit: func() credentials.Authorization { return invoke(r.host.Authorization.Admit, "") },
@@ -87,7 +90,25 @@ func (r *holderReceiver) legacyAdmission(action string, op *Operation) (wire.Sub
 	return r.legacyAdmissionOperation(action, func() *Operation { return op })
 }
 
+// boxedManager reports a caller inside an OA box (identity ID-O1). holder@1
+// is the account's credential manager and reader (holder.manage,
+// holder.read); a box is never an actor (rights RIGHTS-B1, box admission
+// ruling §3 condition 2), and every holder@1 method refuses it as forbidden
+// whatever rules name. A box keeps its own app's saved secrets through
+// holder@2 and reader@1.
+func (r *holderReceiver) boxedManager() bool {
+	subject, peer, ok := r.caller()
+	if !ok {
+		return false
+	}
+	_, boxed := identity.BoxSubjectOf(peer)
+	return boxed || identity.ValidOneBoxSubject(subject.Program)
+}
+
 func (r *holderReceiver) legacyAdmissionOperation(action string, operation func() *Operation) (wire.Subject, credentials.AuthorizationGuard, string) {
+	if r.boxedManager() {
+		return wire.Subject{}, nil, "forbidden"
+	}
 	if r.host.Authorization.Legacy == nil {
 		subject, refusal := r.authorize(action)
 		return subject, func() credentials.AuthorizationOutcome {
@@ -105,14 +126,15 @@ func (r *holderReceiver) legacyAdmissionOperation(action string, operation func(
 		if !r.bound(subject) {
 			return credentials.AuthorizationDenied
 		}
-		v := r.host.Authorization.Legacy(r.ctx, subject, action, credentials.ResourceAccount, operation())
+		op := operation()
+		v := r.host.Authorization.Legacy(r.ctx, subject, action, credentials.ResourceAccount, op)
 		if r.ctx.Err() != nil {
-			return credentials.AuthorizationUnavailable
+			return r.observeAuthorization(action, credentials.Authorization{Outcome: credentials.AuthorizationUnavailable}).Outcome
 		}
 		if !r.bound(subject) {
-			return credentials.AuthorizationDenied
+			return r.forgetAuthorization().Outcome
 		}
-		return v.Outcome
+		return r.observeAuthorization(action, v).Outcome
 	}
 	switch guard() {
 	case credentials.Authorized:
@@ -162,28 +184,38 @@ func (r *applierReceiver) legacyAuthorization(use wire.Use) (credentials.Decider
 	decide := func(ctx context.Context, subject wire.Subject, action, resource string) (string, error) {
 		word, err := r.host.decide(ctx, subject, action, resource)
 		decided = true
+		if r.refusal != nil {
+			switch {
+			case !r.bound(enforcer):
+				r.forgetAuthorization()
+			case err != nil || word == "unavailable":
+				r.observeAuthorization(action, credentials.Authorization{Outcome: credentials.AuthorizationUnavailable})
+			case word != "permitted":
+				r.observeAuthorization(action, credentials.Authorization{Outcome: credentials.AuthorizationDenied, RightsOutcome: word})
+			}
+		}
 		return word, err
 	}
 	guard := func() credentials.AuthorizationOutcome {
 		*evidence = credentials.Authorization{}
 		if r.ctx.Err() != nil {
-			return credentials.AuthorizationUnavailable
+			return r.observeAuthorization(op.Action, credentials.Authorization{Outcome: credentials.AuthorizationUnavailable}).Outcome
 		}
 		if !ok || err != nil || !r.bound(enforcer) {
-			return credentials.AuthorizationDenied
+			return r.forgetAuthorization().Outcome
 		}
 		if !decided || r.host.Authorization.Legacy == nil {
 			return credentials.Authorized
 		}
 		v := r.host.Authorization.Legacy(r.ctx, use.Subject, credentials.ActionApply, credentials.ResourceFor(use.Name), &op)
 		if r.ctx.Err() != nil {
-			return credentials.AuthorizationUnavailable
+			return r.observeAuthorization(op.Action, credentials.Authorization{Outcome: credentials.AuthorizationUnavailable}).Outcome
 		}
 		if !r.bound(enforcer) {
-			return credentials.AuthorizationDenied
+			return r.forgetAuthorization().Outcome
 		}
 		*evidence = v
-		return v.Outcome
+		return r.observeAuthorization(op.Action, v).Outcome
 	}
 	return decide, guard, evidence
 }
@@ -222,7 +254,7 @@ func (r *scopedHolderReceiver) Store(expected string, reg wire.Registration) (wi
 		clear(reg.Secret)
 		return wire.StoreResult{Outcome: wire.StoreOutcomeInvalid}, nil
 	}
-	result := r.host.holder.StoreScoped(subject, expected, reg, authorization)
+	result := r.host.holder.StoreScoped(subject, expected, reg, authorization, credentials.WaitForUnlock(r.ctx, 0))
 	if result.Outcome == wire.StoreOutcomeStored && r.host.OnStored != nil {
 		if err := r.host.OnStored(r.ctx, subject, reg.Name); err != nil && r.host.OnError != nil {
 			r.host.OnError(err)
@@ -241,7 +273,7 @@ func (r *scopedHolderReceiver) Rotate(expected string, rotation wire.Rotation) (
 		clear(rotation.Secret)
 		return wire.RotateResult{Outcome: wire.RotateOutcomeInvalid}, nil
 	}
-	return r.host.holder.RotateScoped(subject, expected, rotation, authorization), nil
+	return r.host.holder.RotateScoped(subject, expected, rotation, authorization, credentials.WaitForUnlock(r.ctx, 0)), nil
 }
 func (r *scopedHolderReceiver) Revoke(expected, name string) (wire.RevokeResult, error) {
 	subject, _, ok := r.caller()
@@ -295,22 +327,22 @@ func (r *scopedApplierReceiver) enforced(use wire.Use) credentials.ScopedAuthori
 	op := Operation{Action: credentials.ActionApply, Profile: credentials.ScopedUseResourceProfile, Target: target}
 	invoke := func(check ScopedDecision, expected string) credentials.Authorization {
 		if !r.host.ScopedAvailable() {
-			return credentials.Authorization{Outcome: credentials.AuthorizationUnavailable}
+			return r.observeAuthorization(op.Action, credentials.Authorization{Outcome: credentials.AuthorizationUnavailable})
 		}
 		if !ok || !r.bound(enforcer) {
-			return credentials.Authorization{Outcome: credentials.AuthorizationDenied}
+			return r.forgetAuthorization()
 		}
 		if check == nil {
-			return credentials.Authorization{Outcome: credentials.AuthorizationUnavailable}
+			return r.observeAuthorization(op.Action, credentials.Authorization{Outcome: credentials.AuthorizationUnavailable})
 		}
 		v := check(r.ctx, use.Subject, op, expected)
 		if r.ctx.Err() != nil {
-			return credentials.Authorization{Outcome: credentials.AuthorizationUnavailable}
+			return r.observeAuthorization(op.Action, credentials.Authorization{Outcome: credentials.AuthorizationUnavailable})
 		}
 		if !r.bound(enforcer) {
-			return credentials.Authorization{Outcome: credentials.AuthorizationDenied}
+			return r.forgetAuthorization()
 		}
-		return v
+		return r.observeAuthorization(op.Action, v)
 	}
 	return credentials.ScopedAuthorization{Admit: func() credentials.Authorization { return invoke(r.host.Authorization.Admit, "") }, Check: func(expected string) credentials.Authorization { return invoke(r.host.Authorization.Quiet, expected) }}
 }

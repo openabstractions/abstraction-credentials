@@ -2,6 +2,8 @@
 
 package credentials
 
-func retryStateRename(rename func() error) error {
-	return rename()
+import "os"
+
+func replaceHolderState(staged, path string) error {
+	return os.Rename(staged, path)
 }

@@ -2,6 +2,26 @@
 
 Linked from [CONTRACT.md](CONTRACT.md)'s "Reading this page."
 
+## 0.9.0 next versions (ruling 2026-11-24, item 32 addendum)
+
+- `manager@1`, `applier@3` and `reader@2` replace `holder@1`/`holder@2`,
+  `applier@1`/`applier@2` and `reader@1`, which stay served until 0.10.0
+  (CRED-S7). They carry D86's `not_permitted`, the shared `rights.Subject`
+  (P13), `wait_ms` on Store and Rotate, and the store's availability on
+  `unavailable`. The Divergences row on names, refusals and Subject is held
+  until the replaced versions retire.
+- The CLI's `credentials add` and `rotate` call `manager@1` and wait up to two
+  minutes inside `--timeout` for the person to unlock a locked store.
+
+## 0.9.0 CRED-B4 amendments (ruling 2026-11-24, item 32)
+
+- CRED-B4's title names an admitted Store or Rotate: any program the
+  person's rules admit makes the call (amendment 1).
+- The unlock backoff is kept per calling program, and an unlock ends every
+  program's backoff, so one program's misses never block another's Store
+  (amendment 2). The Go seam `PersonStarted`/`Prompt` became
+  `WaitForUnlock`/`UnlockWait`, which carries the caller's wait.
+
 ## 0.8.0 remote credential use
 
 Internal Check and Apply accept a canonical remote leaf-key subject under

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/openabstractions/abstraction-identity/listen"
 	"os"
 	"os/exec"
 	"os/user"
@@ -24,7 +25,7 @@ func TestScopedSecretReadChild(t *testing.T) {
 	if endpoint == "" {
 		t.Skip("child-only native identity check")
 	}
-	r, err := client.NewSecretReader(endpoint).Read(context.Background(), "alpha")
+	r, err := client.NewSecretReaderWithTransport(listen.FrameClient{Endpoint: endpoint}).Read(context.Background(), "alpha")
 	if err != nil || r.Outcome != wire.SecretReadOutcomeForbidden || r.Value != nil {
 		t.Fatal("other executable received secret authority")
 	}
@@ -115,12 +116,12 @@ func TestScopedNativeRecipientAndVersionedAuthority(t *testing.T) {
 
 func testScopedNativeCalls(t *testing.T, endpoint string, self wire.Subject, setRead func(bool), setDesignated func(bool)) {
 	t.Helper()
-	old := client.NewHolder(endpoint)
+	old := client.NewHolderWithTransport(listen.FrameClient{Endpoint: endpoint})
 	stored, err := old.Store(context.Background(), "", wire.Registration{Name: "alpha", Kind: "bearer", Scope: wire.Scope{Targets: []string{"huggingface.co"}, Consumers: []string{"abstraction.download/http-execution@1"}}, Secret: []byte(secret)})
 	if err != nil || stored.Outcome != wire.StoreOutcomeStored {
 		t.Fatal("legacy setup failed")
 	}
-	reader := client.NewSecretReader(endpoint)
+	reader := client.NewSecretReaderWithTransport(listen.FrameClient{Endpoint: endpoint})
 	for _, name := range []string{"alpha", "absent"} {
 		r, e := reader.Read(context.Background(), name)
 		if e != nil || r.Outcome != wire.SecretReadOutcomeForbidden || r.Value != nil {
@@ -154,7 +155,7 @@ func testScopedNativeCalls(t *testing.T, endpoint string, self wire.Subject, set
 		t.Fatal("raw value entered child diagnostics")
 	}
 	use := wire.Use{Subject: self, Consumer: "abstraction.download/http-execution@1", Name: "alpha", Target: "huggingface.co"}
-	applier := client.NewScopedApplier(endpoint)
+	applier := client.NewScopedApplierWithTransport(listen.FrameClient{Endpoint: endpoint})
 	if r, e := applier.Apply(context.Background(), use); e != nil || r.Outcome != wire.ApplyOutcomeForbidden || len(r.Headers) != 0 {
 		t.Fatal("undesignated app received service Use headers")
 	}
@@ -171,7 +172,7 @@ func testScopedNativeCalls(t *testing.T, endpoint string, self wire.Subject, set
 	if r, e := applier.Apply(context.Background(), use); e != nil || r.Outcome != wire.ApplyOutcomeNotPermitted || len(r.Headers) != 0 {
 		t.Fatal("enforcer supplied subject bypassed shared permission")
 	}
-	scoped := client.NewScopedHolder(endpoint)
+	scoped := client.NewScopedHolderWithTransport(listen.FrameClient{Endpoint: endpoint})
 	if r, e := scoped.Metadata(context.Background(), "alpha"); e != nil || r.Outcome != wire.MetadataReadOutcomeFound || r.Current == nil {
 		t.Fatal("named metadata unavailable")
 	}

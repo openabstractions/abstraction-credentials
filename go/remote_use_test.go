@@ -96,14 +96,13 @@ func TestCanonicalRemoteUseRequiresExactCredentialDecision(t *testing.T) {
 	if r := h.Metadata(subject, "hf", authorization); r.Outcome != wire.MetadataReadOutcomeInvalid {
 		t.Fatal(r)
 	}
-	// Native registration provenance survives reload; the bounded in-memory
-	// audit retains the remote subject without granting it a manager identity.
+	// Native registration provenance and the remote Use audit survive reload.
 	reopened := open(t, Config{Backend: backend, StatePath: state})
 	if got := reopened.state.Accounts[owner.Account]["hf"].RegisteredBy; got != owner {
 		t.Fatalf("registration provenance %+v", got)
 	}
 	found := false
-	for _, entry := range h.Audit(owner.Account, "", 256).Entries {
+	for _, entry := range reopened.Audit(owner.Account, "", 256).Entries {
 		if entry.Subject != nil && *entry.Subject == subject && entry.Event == "applied" {
 			found = true
 		}
@@ -111,10 +110,10 @@ func TestCanonicalRemoteUseRequiresExactCredentialDecision(t *testing.T) {
 	if !found {
 		t.Fatal("remote Use audit subject lost")
 	}
-	if r := h.Revoke(owner, stored.Revision, "hf"); r.Outcome != wire.RevokeOutcomeRevoked {
+	if r := reopened.Revoke(owner, stored.Revision, "hf"); r.Outcome != wire.RevokeOutcomeRevoked {
 		t.Fatal(r)
 	}
-	if r := h.Apply(context.Background(), use, exact); r.Outcome != wire.ApplyOutcomeRevoked || len(r.Headers) != 0 {
+	if r := reopened.Apply(context.Background(), use, exact); r.Outcome != wire.ApplyOutcomeRevoked || len(r.Headers) != 0 {
 		t.Fatal(r)
 	}
 }

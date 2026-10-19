@@ -14,9 +14,6 @@ import (
 // falls back to another credential profile.
 type SecretReader struct{ transport listen.FrameClient }
 
-func NewSecretReader(endpoint string) *SecretReader {
-	return NewSecretReaderWithTransport(listen.FrameClient{Endpoint: endpoint})
-}
 func NewSecretReaderWithTransport(transport listen.FrameClient) *SecretReader {
 	return &SecretReader{transport: transport.WithDefaults(5*time.Second, 1<<20)}
 }
@@ -58,7 +55,7 @@ func readSecret(ctx context.Context, name string, transport wire.FrameExchanger)
 		err = ctx.Err()
 	}
 	if err == nil && v.Outcome == wire.SecretReadOutcomeRead && !validateReadValue(v.Value, name) {
-		err = ErrInconsistent
+		err = errInconsistent
 	}
 	if err != nil {
 		if v.Value != nil {
@@ -68,8 +65,8 @@ func readSecret(ctx context.Context, name string, transport wire.FrameExchanger)
 		if errors.As(err, &refusal) {
 			return SecretReadResult{}, &wire.Refusal{Word: refusal.Word}
 		}
-		if errors.Is(err, ErrInconsistent) {
-			return SecretReadResult{}, ErrInconsistent
+		if errors.Is(err, errInconsistent) {
+			return SecretReadResult{}, errInconsistent
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return SecretReadResult{}, err
@@ -87,9 +84,6 @@ func readSecret(ctx context.Context, name string, transport wire.FrameExchanger)
 
 type ScopedHolder struct{ transport listen.FrameClient }
 
-func NewScopedHolder(endpoint string) *ScopedHolder {
-	return NewScopedHolderWithTransport(listen.FrameClient{Endpoint: endpoint})
-}
 func NewScopedHolderWithTransport(transport listen.FrameClient) *ScopedHolder {
 	return &ScopedHolder{transport: transport.WithDefaults(5*time.Second, 1<<20)}
 }
@@ -158,9 +152,6 @@ func (c *ScopedHolder) Metadata(ctx context.Context, name string) (MetadataReadR
 
 type ScopedApplier struct{ transport listen.FrameClient }
 
-func NewScopedApplier(endpoint string) *ScopedApplier {
-	return NewScopedApplierWithTransport(listen.FrameClient{Endpoint: endpoint})
-}
 func NewScopedApplierWithTransport(transport listen.FrameClient) *ScopedApplier {
 	return &ScopedApplier{transport: transport.WithDefaults(5*time.Second, 1<<20)}
 }

@@ -135,7 +135,7 @@ func readPendingNote(path string) (pendingNote, error) {
 // storeKeys are the store items the holder state in dir refers to: every
 // record's item and every item awaiting collection. A missing state has none.
 func storeKeys(dir string) ([]string, error) {
-	data, err := os.ReadFile(filepath.Join(dir, "holder.json"))
+	data, err := readHolderStateBytes(filepath.Join(dir, "holder.json"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

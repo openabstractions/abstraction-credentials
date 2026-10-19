@@ -14,6 +14,8 @@ applies a named secret to one outgoing request for a designated consuming
 service. This file states the obligations a provider meets; [README.md](README.md)
 holds the walkthrough. The explicit `reader@1`, `holder@2` and `applier@2`
 profiles below use typed named-resource permissions for saved application secrets.
+Their next versions, `manager@1`, `applier@3` and `reader@2` (CRED-S7), are
+served beside them until 0.10.0.
 
 Binds: `credentials.thrift`
 
@@ -36,10 +38,7 @@ secret source.
 
 The conventions every OA contract carries are stated once in [CONVENTIONS.md](https://github.com/openabstractions/abstractions/blob/main/idl/CONVENTIONS.md); a rule here that applies one cites its `CONV-` id.
 
-The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD",
-"SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this
-document are to be interpreted as described in BCP 14 [RFC2119] [RFC8174]
-when, and only when, they appear in all capitals, as shown here.
+Key words follow idl/CONVENTIONS.md.
 
 The rule ids below, such as `CRED-H1`, are what tests and refusals cite. A
 retired id is never reused; [HISTORY.md](HISTORY.md) keeps it with the
@@ -103,6 +102,12 @@ callers reconcile from `current` or `List`.
 refuse a secret containing a control character other than tab, as `invalid`,
 because the applier places it inside one header line.
 
+A caller inside an OA box (identity ID-O1) is never a credential manager:
+`holder@1` refuses a boxed caller as `forbidden`, whatever rule names its box
+or its app. A box keeps its app's own secrets through `holder@2` and
+`reader@1`, and a boxed job's credential use decides on its bound subject
+(RIGHTS-B1). Test: serve `TestBoxedCallerIsRefusedEveryOperatorVerb`,
+`TestBoxedJobCredentialUseFollowsTheBoxThenItsApp`.
 ## [Applier](https://openabstractions.github.io/reference.html#concept-credentials.applier-service)
 
 **[CRED-A1] Peer binding for enforcers.** The [credential applier service](https://openabstractions.github.io/reference.html#concept-credentials.applier-service)
@@ -131,8 +136,9 @@ secret; an unreachable platform's credential store reads `unavailable`, and
 an item the store no longer has marks the record `lost`.
 
 **[CRED-A3] Target matches a scope host.** A target matches a scope host
-when it equals the host or ends with `.` followed by the host. Redirect
-hosts are separate uses.
+when it equals it. The comparison uses lower-case hosts with the trailing dot
+removed. A credential for several hosts lists each host explicitly (1..16
+targets). Redirect hosts are separate uses.
 
 **[CRED-A4] No cache; headers only for applied.** The applier MUST cache no
 decision and no secret across calls. `headers` is present exactly for
@@ -144,7 +150,8 @@ decision and no secret across calls. `headers` is present exactly for
 one audit entry: `checked`, `applied` or `refused`, with the exact outcome
 word. A `not_permitted` entry carries the exact rights outcome. A decision
 point's `forbidden` or `invalid` reads `unavailable`, and its entry carries
-`rights:<word>`.
+`rights:<word>`. The holder saves each audit entry with its state before
+answering. A failed save makes `Apply` read `unavailable` with no headers.
 
 **[CRED-A6] Applied headers stay on one request.** A consuming service MUST
 send applied headers on one request and MUST keep them out of every record,
@@ -159,6 +166,8 @@ only to cancel that work (abstraction-inference INF-A6), as the one exception
 to CRED-A6. It MUST then append one audit entry with event and outcome
 `cancel`, naming the use's subject, consumer, target and credential
 (`Holder.RecordCancel`). The entry reads no secret and decides nothing.
+This exception needs a proved single-send client. Other clients keep the
+cancel exception off.
 
 ## Catalogues
 
@@ -173,7 +182,15 @@ itself. The runtime also holds `openabstractions/local-key@1` records, the
 inference gateway's own gateway keys (inference INF-K2): only the runtime
 registers them in process, `Store` refuses the kind as `unsupported_kind`,
 `Check` and `Apply` read `unsupported_kind` and never return them, and
-`List` shows their metadata. `SecureStore` names the standard backends this
+`List` shows their metadata. The Go `Holder` names its local-key methods
+beside `Store`, `Rotate` and `Revoke`: `StoreLocalKey`, `VerifyLocalKey` and
+`OnLocalKeyChange(changed func() error) (remove func())`, which follows
+rights `OnChangeChecked`. The holder calls each added function after every
+committed revoke or rotation of a local key, before that method returns,
+and after a read that finds a recorded local key gone from its store. An
+error makes the revoke or rotation read `unavailable`, and the change stays
+committed. The inference gateway window checks its realtime sessions again
+there (inference INF-W8). `SecureStore` names the standard backends this
 version defines; provider extension names are retained, and a refusal
 page's zero limits carry an empty store word. `consumers` is a seed, not a
 closed list: a consuming service outside it extends the list with its own
@@ -223,6 +240,33 @@ refuses the submission before any work is recorded (job CONTRACT JOB-A16,
 download CONTRACT DL-K1). Each redirect host is a separate `Apply` (CRED-A3,
 download CONTRACT DL-K2).
 
+## Key wrapping
+
+**[CRED-W1] wrap@1 wraps the model host's cache keys under one per-account
+key that never leaves this service** (ruling 13 of 2026-11-24). The model
+host seals each persisted prompt-cache envelope with a fresh 32-byte data key
+and stores the wrapped key in the envelope. `WrapKey(scope, key, aad)` seals
+the key with AES-256-GCM under the account's wrapping key, with `scope` (the
+account and app the envelope binds) and `aad` (its binding header) bound to
+it. `UnwrapKey` returns the key, or `mismatch` for another scope or aad, a
+damaged wrapped key, or a wrapping key revoked, lost or replaced since; the
+model host reads `mismatch` as a cache miss. Only 32-byte keys cross IPC.
+
+- The wrapping key is a runtime-internal record of kind
+  `openabstractions/wrap-key@1` in the platform's credential store, made by
+  the first `WrapKey`. It has CRED-R1's treatment: `Store` refuses the kind
+  as `unsupported_kind`, `Check`, `Apply` and `Read` never return it,
+  `Rotate` reads `invalid`, and `List` shows its metadata.
+- Revoking the record clears every envelope at once. The next `WrapKey`
+  makes a new key under a new name.
+- Only the program the receiving runtime designates may call wrap@1: the
+  program of its own model host declaration, bound by native Program proof.
+  Every other caller reads `forbidden`. The runtime names its credentials
+  endpoint to the providers it starts in `ABSTRACTION_CREDENTIALS_ENDPOINT`.
+- The cache is protected against other accounts and against copies of the
+  disk or backups. It is not protected against processes of the same
+  account, which can read the platform store.
+
 ## Outcomes
 
 | Call | Outcome | Meaning |
@@ -235,7 +279,7 @@ download CONTRACT DL-K2).
 | `Store`, `Rotate` | `invalid` | An argument is malformed, the secret is over `Limits.max_secret_bytes` or the platform store's limit (Bounds), or the secret carries a control character other than tab (CRED-H6). The scoped profiles refuse values outside their declared bounds before transport with `bad_value` (Bounds); published profiles retain method `invalid`. |
 | `Rotate` | `rotated` | The bytes were replaced; a lost or expired record returns to `active`. |
 | `Rotate`, `Revoke` | `unknown` | No record of that name exists, or its tombstone has expired. |
-| `Revoke` | `revoked` | The bytes were destroyed at once; the name reads `revoked` for `tombstone_retention_ms` (Bounds). |
+| `Revoke` | `revoked` | The bytes were destroyed at once; the name reads `revoked` for `tombstone_retention_ms` (Bounds). A revoke whose delete or state save failed answers `unavailable` once the revoke itself is recorded: the name reads `revoked` and hands out no secret, and the next `Revoke` with the same revision or the provider's next start destroys the bytes. |
 | `Store`, `Rotate`, `Revoke`, `List`, `Audit` | `forbidden` | The peer could not be bound by native Program proof (CRED-H1), or the rights decision was `denied`, `not_granted` or `unknown_action` (CRED-H2). |
 | `Store`, `Rotate`, `Revoke`, `List`, `Audit` | `unavailable` | The rights decision point, or the platform's credential store, could not be reached (CRED-H2, CRED-H4). |
 | `List`, `Audit` | `page` | One page of the receiving account's records or audit entries. |
@@ -266,13 +310,14 @@ Names are 1..64 bytes, targets 1..16, consumers 1..8, list pages 1..64
 records and audit pages 1..256 entries. The tombstone left by a removal
 reads `revoked` for `tombstone_retention_ms`, after which the name reads
 `unknown`; the audit journal retains `audit_capacity` entries for
-`audit_retention_ms` per account, and a cursor older than that, or from
-another provider epoch, reads `gap`. `Metadata.registered_by` and
+`audit_retention_ms` per account. The same saved journal and epoch survive
+a holder restart. A cursor older than the retained history or from another
+provider epoch reads `gap`. `Metadata.registered_by` and
 credential-manager audit subjects are asserted by the credential manager
 from native Program proof; `Use.subject` is asserted by the designated
 enforcer from its own receiving boundary. An audit entry with no subject
-means the event had no caller — `expired`, removed (the audit event word
-itself stays `retired`), or `lost`, each detected during listing. `State` is
+means the event had no caller. The holder saves each observed `expired`,
+`retired` or `lost` transition with its audit entry. `State` is
 display-grade and grants unknown members; every outcome enum is acted on and
 refuses unknown members. Two fields sharing one key inside one request
 document are refused.
@@ -295,7 +340,7 @@ published service versions.
 
 | Divergence | Held until | Evidence |
 |---|---|---|
-| The service keeps its published names `holder@2`/`applier@2` (0.4.0, credentials/go v0.3.1, tag `fe2d5988ce14c61bbfb0d2fb08ffdaad15344aed`); vocabulary D26's `credentials/manager@1` arrives with the next version. An evaluated rights refusal folds into `forbidden`; D86's `not_permitted` arrives with the next version. The service declares its own Subject shape, which duplicates the shared `rights.Subject` (P13). | the service's next approved version | `compat_published` exits 0; receipt `fd896b8f97388628a16d26fea8202af5f3cee936c2910c476805b3a53a66ba73` in `.forks/evidence/release-timeline-040/scratch/p8-credentials1104` |
+| The published `holder@1`/`holder@2`, `applier@1`/`applier@2` and `reader@1` (0.4.0, credentials/go v0.3.1, tag `fe2d5988ce14c61bbfb0d2fb08ffdaad15344aed`) keep their names, fold an evaluated rights refusal into `forbidden`, and declare their own Subject shape. Their next versions `manager@1` (vocabulary D26), `applier@3` and `reader@2` carry D86's `not_permitted` and the shared `rights.Subject` (P13) (CRED-S7). | 0.10.0, when the replaced versions stop being served | `compat_published` exits 0; receipt `fd896b8f97388628a16d26fea8202af5f3cee936c2910c476805b3a53a66ba73` in `.forks/evidence/release-timeline-040/scratch/p8-credentials1104` |
 
 ## Scope
 
@@ -401,6 +446,33 @@ Policy conflict returns Read/Metadata `conflict`; mutation/apply methods using
 legacy outcome enums return `unavailable`, without inventing a data revision
 conflict. Holder-lock callbacks are quiet and non-reentrant.
 
+**[CRED-S7] The next versions.** `manager@1` is the next version of
+`holder@1` and `holder@2`, `applier@3` of `applier@1` and `applier@2`, and
+`reader@2` of `reader@1` (ruling 2026-11-24 item 32 and its addendum). Each
+method MUST admit exactly the callers one of its predecessors admits for that
+method, and nothing else:
+- `manager@1` Store, Rotate and Revoke run `holder@1`'s method for a caller
+  `holder.manage` admits, and otherwise `holder@2`'s under the caller's
+  `secret.create`, `secret.rotate` or `secret.revoke` grant. Metadata is
+  `holder@2`'s; List and Audit are `holder@1`'s. A boxed caller, which
+  `holder@1` refuses, reaches `holder@2`'s route.
+- `applier@3` Check and Apply check the designated enforcer and run the
+  route named by `UseV2.resource_profile`. `named-use@1` selects applier@1
+  and `named-use@2` selects applier@2. An unknown profile reads `invalid`.
+  The selected route's refusal or outage ends the call. Both routes keep
+  the explicit block fences of CRED-S6. Download records its accepted
+  `credentials@1` or `credentials@2` guarantee with the work and keeps
+  that route across recovery.
+- `reader@2` Read is `reader@1`'s.
+
+An evaluated refusal of a bound caller reads `not_permitted`; `forbidden` is a
+caller or enforcer the receiving boundary could not bind or designate. For
+manager operations with both predecessor routes, an outage on either route
+reads `unavailable` when admission remains uncertain. Records carry the shared
+`rights.Subject`. Evaluated rights refusals carry `rights.RefusalDetail`, with
+an action, an applicable credential and the caller's still-pending question
+when one was found. Store availability fields accompany `unavailable` (CRED-B4).
+
 **[CRED-S6] Version routing and explicit block fences.** `applier@2` enforces
 the new typed Use profile. Its designated enforcer and per-call registration
 scope checks retain CRED-A1/A3/A6. `applier@1` retains its original exact grant
@@ -431,10 +503,10 @@ guarantees and prepared route preserve that selection through recovery.
 |---|---|---|
 | `windows-dpapi-file` (provider word) | Windows per-user runtime with fresh credentials state; one file per item under the state directory's `credentials/items`, sealed with `CryptProtectData` in user scope with the target `<namespace>/<account>/<name>/<revision>` as extra entropy, replaced atomically, protected DACL granting the user alone | Only the runtime writes it. A process running as the same user can unseal an item. A damaged item, one moved to another name, or a lost DPAPI user key reads `lost`; an unreachable one reads `unavailable` (CRED-B2). Temporary files of an interrupted write older than a minute are removed when the store opens. Items do not appear in the Windows Credential Manager view. |
 | `windows-credential-manager` | Windows per-user runtime whose state is bound to it (CRED-B1); generic credentials, local-machine persistence, target `openabstractions/<account>/<name>/<revision>` | Every process of the same logon session can read the item. A lost DPAPI user key reads `lost`. Overlapping calls on the account's store, from any program, can lose a new item or restore a deleted one; the provider orders its own calls with a per-session lock and reports `store_lock process_only` when that lock cannot be opened. |
-| `secret-service` | Linux with a session bus and an unlocked default collection | Without the bus or the `org.freedesktop.secrets` owner every store call reads `unavailable`. |
+| `secret-service` | Linux with a session bus and an unlocked default collection | Without the bus or the `org.freedesktop.secrets` owner every store call reads `unavailable`. A locked default collection reads `unavailable`; an admitted Store or Rotate shows the Secret Service's own unlock prompt (CRED-B4). |
 | `file-0600` | Linux, chosen explicitly by the operator | Directory 0700, files 0600, no encryption at rest; readable by the same uid and root. |
 | `macos-keychain` | macOS; data protection keychain, generic passwords, this-device-only after first unlock | Requires a user login context and profile-authorized Keychain access-group entitlements. A runtime lacking them reports the configured store as `unavailable`. This store retains its existing meaning for previously configured state. |
-| `macos-login-keychain` (provider word) | macOS; native default user file-based Keychain, generic passwords, creator-only item access policy | Uses native Keychain encryption and access-control lists. The creating receiver's designated requirement governs signed upgrade access; other programs may require genuine OS authorization. It has no data-protection accessibility class or promise to lock when the screen locks. A locked store, denied authorization or unavailable native interaction reads `unavailable`. |
+| `macos-login-keychain` (provider word) | macOS; native default user file-based Keychain, generic passwords, creator-only item access policy | Uses native Keychain encryption and access-control lists. The creating receiver's designated requirement governs signed upgrade access; other programs may require genuine OS authorization. It has no data-protection accessibility class or promise to lock when the screen locks. A locked store, denied authorization or unavailable native interaction reads `unavailable`; an admitted Store or Rotate shows the system's unlock prompt (CRED-B4). |
 | `none` | any runtime without a configured store, and every machine-wide runtime | `Store` and `Rotate` read `no_secure_store`. |
 
 The native macOS credential receiver requires message-bound Program proof from
@@ -539,10 +611,49 @@ library before answering `errSecItemNotFound`.
 
 The native login-Keychain library constructor leaves process-wide Security UI
 unchanged. A dedicated background receiver disables file-Keychain interaction
-once before serving concurrent calls. Native unlocking and authorization remain
+once before serving concurrent calls and allows it again only while a CRED-B4
+unlock prompt shows. Native unlocking and authorization remain
 owner OS actions; the provider collects no Keychain password and changes no
 Keychain default, search list or existing item access policy. Store outages and
-authorization failures preserve metadata. [Apple's Mac Keychain guide](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
+authorization failures preserve metadata.
+
+**[CRED-B4] Only an admitted Store or Rotate asks the OS to unlock.** A
+Store or Rotate received on the holder endpoint (holder@1 or the scoped
+holder), admitted by Rights and valid, whose write finds the store locked asks
+the OS to unlock the store, then runs once more with its admission checked
+again. The prompt is the OS's own: the Secret Service Unlock prompt for the
+default collection, and the macOS unlock dialog for the bound login Keychain.
+The provider collects no password. The call waits for the person's answer
+until one second before its deadline and otherwise reads `unavailable`; an
+unlock answered less than half a second before the deadline leaves the write
+to the repeated call. The prompt stays on screen after the call answers, so
+the person unlocks and repeats the call: Secret Service's prompt for at most
+two minutes, and the macOS dialog until the person answers it. A store shows
+one unlock prompt at a time, and concurrent calls wait on it, one call per
+calling program. The backoff is kept per calling program: after a prompt a
+program's call asked for or waited on ends without unlocking, that program
+opens no prompt for thirty seconds; each further such prompt in a row doubles
+its period, up to thirty minutes. Another program's call still prompts. An
+unlock ends every program's backoff. The provider's report names the program
+whose call asked for the unlock. A refused, invalid or conflicting Store or
+Rotate never prompts. Apply, Check, Read, Revoke, Metadata, the holder's
+start-up cleanup and the runtime's in-process registrations never prompt: on
+a locked store they read `unavailable` and keep the record's state, and the
+provider's report names the store `locked`. On macOS no Keychain item call
+runs while the unlock dialog shows; one made then reads `unavailable`. The
+`macos-keychain` store opens no unlock prompt. [Apple's Mac Keychain guide](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
 describes the two implementations, and its
 [code signing guide](https://developer.apple.com/library/archive/documentation/Security/Conceptual/CodeSigningGuide/AboutCS/AboutCS.html)
 describes creator identity tracking.
+
+`manager@1` Store and Rotate take `wait_ms`, 0..120000; another value reads
+`invalid`. The call waits for the person's answer until `wait_ms` less one
+second; a zero `wait_ms` keeps the call budget of five seconds. The receiving
+host reads every request within that budget and lets a Store or Rotate run for
+its caller's wait. Every `manager@1`, `applier@3` and `reader@2` result that
+reads `unavailable` carries the store's availability, computed from the
+store's lock state and the unlock gate and never from error text:
+`availability_cause` is `locked` while the OS holds the store locked and
+`other` otherwise; `unlock_prompt` is true while the OS unlock prompt shows, so
+the app can tell the person to answer it; `retry_after_ms` is the calling
+program's positive remaining backoff in milliseconds, bounded to 86400000. An absent value means no retry hint. The fields describe only store availability and the calling program's unlock state.
