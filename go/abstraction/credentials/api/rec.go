@@ -2846,9 +2846,9 @@ type Subject struct {
 
 // [Scope](https://openabstractions.github.io/reference.html#concept-credentials.credential-scope)
 // constrains credential use. targets: 1..16 exact lowercase host names; no
-// scheme, port, path or wildcard characters. consumers: 1..8 exact wire
-// contract names of services that may apply the credential. Apply refuses a
-// host or contract outside those lists.
+// scheme, port, path or wildcard characters. consumers: 1..8 exact names of
+// services that may apply the credential. Apply refuses a host or contract
+// outside those lists.
 type Scope struct {
 	Targets   []string
 	Consumers []string
@@ -2874,10 +2874,10 @@ type Metadata struct {
 // name is 1..64 bytes of A-Z a-z 0-9 _ - . and unique within the receiving
 // account. kind is a seed or <owner>/<name>@<n>. secret is
 // 1..Limits.max_secret_bytes bytes with no control character other than tab,
-// and is written only to the configured platform store; this document is never
-// retained, logged or echoed. header is an HTTP field name, required for kind
-// header and refused otherwise. expires, when present, is after the receiving
-// clock.
+// and is written only to the configured platform credential store; this
+// document is never retained, logged or echoed. header is an HTTP field name,
+// required for kind header and refused otherwise. expires, when present, is
+// after the receiving clock.
 type Registration struct {
 	Name    string
 	Kind    string
@@ -2903,8 +2903,8 @@ type Rotation struct {
 // elapses. A stale expected revision conflicts even when the desired state
 // already holds. A lost reply is uncertain: reconcile from current or List
 // before another edit. no_secure_store means this runtime has no configured
-// platform store, or is a machine-scope runtime; nothing was retained anywhere.
-// exhausted means the account holds its maximum number of records.
+// platform credential store, or is a machine-wide runtime; nothing was retained
+// anywhere. exhausted means the account holds its maximum number of records.
 type StoreResult struct {
 	Outcome  StoreOutcome
 	Revision string
@@ -2924,8 +2924,9 @@ type RotateResult struct {
 // revoked destroys the bytes at once and keeps a tombstone for
 // Limits.tombstone_retention_ms, during which Apply reads revoked; afterwards
 // the name reads unknown and may be registered again. conflict carries the
-// current revision. invalid is a malformed name or revision. A platform store
-// that cannot destroy the bytes reads unavailable and the record is unchanged.
+// current revision. invalid is a malformed name or revision. A platform
+// credential store that cannot destroy the bytes reads unavailable and the
+// record is unchanged.
 type RevokeResult struct {
 	Outcome  RevokeOutcome
 	Revision string
@@ -2992,8 +2993,8 @@ type AuditPage struct {
 
 // subject is the submitting caller as bound at the consuming service's own
 // boundary and asserted by that authorized enforcer; serialization conveys no
-// proof. consumer is the calling service's wire contract name: a consumers seed
-// or <owner>/<name>@<n>. target is the lowercase host the request will open.
+// proof. consumer is the calling service's name: a consumers seed or
+// <owner>/<name>@<n>. target is the lowercase host the request will open.
 // challenge carries kind-specific input, for example a registry authenticate
 // challenge, and is refused as invalid for the seed kinds.
 type Use struct {
@@ -3036,8 +3037,8 @@ type CheckResult struct {
 // permitted; the exact word is in the audit trail. target_refused and
 // consumer_refused name Scope mismatches. forbidden means the calling peer is
 // not a designated enforcer, or the subject could not be bound on this
-// platform. unavailable means the rights service or the platform store could
-// not be reached; nothing was applied.
+// platform. unavailable means the rights service or the platform credential
+// store could not be reached; nothing was applied.
 type ApplyResult struct {
 	Outcome  ApplyOutcome
 	Revision string
@@ -3100,11 +3101,11 @@ type MetadataV2 struct {
 // bound caller; forbidden is a caller the receiving boundary could not bind.
 // availability_cause, unlock_prompt and retry_after_ms are set only with
 // unavailable (CRED-B4): availability_cause is locked when the configured
-// platform store is locked and other otherwise; unlock_prompt is true while the
-// OS unlock prompt shows, so the person can answer it; retry_after_ms is the
-// calling program's remaining unlock backoff. Refusal carries the evaluated
-// Rights decision and a pending question when one is known. They carry no
-// secret, store path or backend text.
+// platform credential store is locked and other otherwise; unlock_prompt is
+// true while the OS unlock prompt shows, so the person can answer it;
+// retry_after_ms is the calling program's remaining unlock backoff. Refusal
+// carries the evaluated Rights decision and a pending question when one is
+// known. They carry no secret, store path or backend text.
 type StoreResultV2 struct {
 	Outcome           StoreOutcomeV2
 	Revision          string
@@ -3118,11 +3119,11 @@ type StoreResultV2 struct {
 // RotateResult of manager@1, with not_permitted as StoreResultV2 has it.
 // availability_cause, unlock_prompt and retry_after_ms are set only with
 // unavailable (CRED-B4): availability_cause is locked when the configured
-// platform store is locked and other otherwise; unlock_prompt is true while the
-// OS unlock prompt shows, so the person can answer it; retry_after_ms is the
-// calling program's remaining unlock backoff. Refusal carries the evaluated
-// Rights decision and a pending question when one is known. They carry no
-// secret, store path or backend text.
+// platform credential store is locked and other otherwise; unlock_prompt is
+// true while the OS unlock prompt shows, so the person can answer it;
+// retry_after_ms is the calling program's remaining unlock backoff. Refusal
+// carries the evaluated Rights decision and a pending question when one is
+// known. They carry no secret, store path or backend text.
 type RotateResultV2 struct {
 	Outcome           RotateOutcomeV2
 	Revision          string
@@ -3136,11 +3137,11 @@ type RotateResultV2 struct {
 // RevokeResult of manager@1, with not_permitted as StoreResultV2 has it.
 // availability_cause, unlock_prompt and retry_after_ms are set only with
 // unavailable (CRED-B4): availability_cause is locked when the configured
-// platform store is locked and other otherwise; unlock_prompt is true while the
-// OS unlock prompt shows, so the person can answer it; retry_after_ms is the
-// calling program's remaining unlock backoff. Refusal carries the evaluated
-// Rights decision and a pending question when one is known. They carry no
-// secret, store path or backend text.
+// platform credential store is locked and other otherwise; unlock_prompt is
+// true while the OS unlock prompt shows, so the person can answer it;
+// retry_after_ms is the calling program's remaining unlock backoff. Refusal
+// carries the evaluated Rights decision and a pending question when one is
+// known. They carry no secret, store path or backend text.
 type RevokeResultV2 struct {
 	Outcome           RevokeOutcomeV2
 	Revision          string
@@ -3153,11 +3154,11 @@ type RevokeResultV2 struct {
 // MetadataPage of manager@1, with MetadataV2 records and not_permitted as
 // StoreResultV2 has it. availability_cause, unlock_prompt and retry_after_ms
 // are set only with unavailable (CRED-B4): availability_cause is locked when
-// the configured platform store is locked and other otherwise; unlock_prompt is
-// true while the OS unlock prompt shows, so the person can answer it;
-// retry_after_ms is the calling program's remaining unlock backoff. Refusal
-// carries the evaluated Rights decision and a pending question when one is
-// known. They carry no secret, store path or backend text.
+// the configured platform credential store is locked and other otherwise;
+// unlock_prompt is true while the OS unlock prompt shows, so the person can
+// answer it; retry_after_ms is the calling program's remaining unlock backoff.
+// Refusal carries the evaluated Rights decision and a pending question when one
+// is known. They carry no secret, store path or backend text.
 type MetadataPageV2 struct {
 	Outcome           PageOutcomeV2
 	Limits            Limits
@@ -3187,11 +3188,11 @@ type AuditEntryV2 struct {
 // AuditPage of manager@1, with AuditEntryV2 entries and not_permitted as
 // StoreResultV2 has it. availability_cause, unlock_prompt and retry_after_ms
 // are set only with unavailable (CRED-B4): availability_cause is locked when
-// the configured platform store is locked and other otherwise; unlock_prompt is
-// true while the OS unlock prompt shows, so the person can answer it;
-// retry_after_ms is the calling program's remaining unlock backoff. Refusal
-// carries the evaluated Rights decision and a pending question when one is
-// known. They carry no secret, store path or backend text.
+// the configured platform credential store is locked and other otherwise;
+// unlock_prompt is true while the OS unlock prompt shows, so the person can
+// answer it; retry_after_ms is the calling program's remaining unlock backoff.
+// Refusal carries the evaluated Rights decision and a pending question when one
+// is known. They carry no secret, store path or backend text.
 type AuditPageV2 struct {
 	Outcome           PageOutcomeV2
 	Entries           []AuditEntryV2
@@ -3206,11 +3207,11 @@ type AuditPageV2 struct {
 // MetadataReadResult of manager@1, with not_permitted as StoreResultV2 has it.
 // availability_cause, unlock_prompt and retry_after_ms are set only with
 // unavailable (CRED-B4): availability_cause is locked when the configured
-// platform store is locked and other otherwise; unlock_prompt is true while the
-// OS unlock prompt shows, so the person can answer it; retry_after_ms is the
-// calling program's remaining unlock backoff. Refusal carries the evaluated
-// Rights decision and a pending question when one is known. They carry no
-// secret, store path or backend text.
+// platform credential store is locked and other otherwise; unlock_prompt is
+// true while the OS unlock prompt shows, so the person can answer it;
+// retry_after_ms is the calling program's remaining unlock backoff. Refusal
+// carries the evaluated Rights decision and a pending question when one is
+// known. They carry no secret, store path or backend text.
 type MetadataReadResultV2 struct {
 	Outcome           MetadataReadOutcomeV2
 	Current           *MetadataV2
@@ -3235,11 +3236,11 @@ type UseV2 struct {
 
 // CheckResult of applier@3. availability_cause, unlock_prompt and
 // retry_after_ms are set only with unavailable (CRED-B4): availability_cause is
-// locked when the configured platform store is locked and other otherwise;
-// unlock_prompt is true while the OS unlock prompt shows, so the person can
-// answer it; retry_after_ms is the calling program's remaining unlock backoff.
-// Refusal carries the evaluated Rights decision and a pending question when one
-// is known. They carry no secret, store path or backend text.
+// locked when the configured platform credential store is locked and other
+// otherwise; unlock_prompt is true while the OS unlock prompt shows, so the
+// person can answer it; retry_after_ms is the calling program's remaining
+// unlock backoff. Refusal carries the evaluated Rights decision and a pending
+// question when one is known. They carry no secret, store path or backend text.
 type CheckResultV2 struct {
 	Outcome           ApplyOutcome
 	Revision          string
@@ -3252,11 +3253,11 @@ type CheckResultV2 struct {
 // ApplyResult of applier@3. headers is present exactly for applied and is sent
 // once by the designated service. availability_cause, unlock_prompt and
 // retry_after_ms are set only with unavailable (CRED-B4): availability_cause is
-// locked when the configured platform store is locked and other otherwise;
-// unlock_prompt is true while the OS unlock prompt shows, so the person can
-// answer it; retry_after_ms is the calling program's remaining unlock backoff.
-// Refusal carries the evaluated Rights decision and a pending question when one
-// is known. They carry no secret, store path or backend text.
+// locked when the configured platform credential store is locked and other
+// otherwise; unlock_prompt is true while the OS unlock prompt shows, so the
+// person can answer it; retry_after_ms is the calling program's remaining
+// unlock backoff. Refusal carries the evaluated Rights decision and a pending
+// question when one is known. They carry no secret, store path or backend text.
 type ApplyResultV2 struct {
 	Outcome           ApplyOutcome
 	Revision          string
@@ -3271,11 +3272,11 @@ type ApplyResultV2 struct {
 // bound requester's Read authority; forbidden is a requester the receiving
 // boundary could not bind. availability_cause, unlock_prompt and retry_after_ms
 // are set only with unavailable (CRED-B4): availability_cause is locked when
-// the configured platform store is locked and other otherwise; unlock_prompt is
-// true while the OS unlock prompt shows, so the person can answer it;
-// retry_after_ms is the calling program's remaining unlock backoff. Refusal
-// carries the evaluated Rights decision and a pending question when one is
-// known. They carry no secret, store path or backend text.
+// the configured platform credential store is locked and other otherwise;
+// unlock_prompt is true while the OS unlock prompt shows, so the person can
+// answer it; retry_after_ms is the calling program's remaining unlock backoff.
+// Refusal carries the evaluated Rights decision and a pending question when one
+// is known. They carry no secret, store path or backend text.
 type SecretReadResultV2 struct {
 	Outcome           SecretReadOutcomeV2
 	Value             *SecretValue
@@ -3311,9 +3312,10 @@ type UnwrapKeyResult struct {
 // <owner>/<name>; question the pending question's id; credential the
 // credential's name; retry_after_ms the earliest useful retry in milliseconds,
 // omitted when zero. Stop asking is denied with ask none. Current carriers
-// include config@2, messages@1, registry@3, endpoint@2 and chat@3, declared in
-// config.thrift, messages.thrift, registration.thrift and inference.thrift.
-// Other services adopt it in their scheduled versions.
+// include config@2, messages@1, registry@3, endpoint@2, chat@3 and models@1,
+// declared in config.thrift, messages.thrift, registration.thrift,
+// inference.thrift and models.thrift. Other services adopt it in their
+// scheduled versions.
 type EndpointRefusalDetail struct {
 	Source       EndpointRefusalSource
 	Decision     EndpointRefusalDecision

@@ -10,7 +10,7 @@ interface FrameTransport {
   writeFrame(frame: Uint8Array): Promise<void>;
 }
 
-/** Enforcer-only application of a named credential to one request. The receiving host designates the consuming services by program, as rights DecideFor designates enforcers; nil designation refuses every call. Headers cross this boundary to a designated service only, never to an application client, and never to a remote host. A remote provider holds its own applier and registrations; delegation carries the name. On platforms without process and path proof every Apply is forbidden. */
+/** Enforcer-only application of a named credential to one request. The receiving runtime designates the consuming services by program, as rights DecideFor designates enforcers; nil designation refuses every call. Headers cross this boundary to a designated service only, never to an application client, and never to a remote host. A remote provider holds its own applier and registrations; delegation carries the name. On platforms without process and path proof every Apply is forbidden. */
 export declare class ApplierClient {
   constructor(transport: FrameTransport);
   /** Evaluate whether Apply would succeed for this use, for admission and adopter preflight. Same designation and policy as Apply; reads no secret; appends a checked or refused audit entry. */
@@ -45,8 +45,8 @@ export declare const ApplyOutcome: Readonly<{ Applied: "applied"; Unknown: "unkn
 // permitted; the exact word is in the audit trail. target_refused and
 // consumer_refused name Scope mismatches. forbidden means the calling peer is
 // not a designated enforcer, or the subject could not be bound on this
-// platform. unavailable means the rights service or the platform store could
-// not be reached; nothing was applied.
+// platform. unavailable means the rights service or the platform credential
+// store could not be reached; nothing was applied.
 export interface ApplyResult {
   outcome: ApplyOutcome;
   revision: string;
@@ -56,11 +56,11 @@ export interface ApplyResult {
 // ApplyResult of applier@3. headers is present exactly for applied and is sent
 // once by the designated service. availability_cause, unlock_prompt and
 // retry_after_ms are set only with unavailable (CRED-B4): availability_cause is
-// locked when the configured platform store is locked and other otherwise;
-// unlock_prompt is true while the OS unlock prompt shows, so the person can
-// answer it; retry_after_ms is the calling program's remaining unlock backoff.
-// Refusal carries the evaluated Rights decision and a pending question when one
-// is known. They carry no secret, store path or backend text.
+// locked when the configured platform credential store is locked and other
+// otherwise; unlock_prompt is true while the OS unlock prompt shows, so the
+// person can answer it; retry_after_ms is the calling program's remaining
+// unlock backoff. Refusal carries the evaluated Rights decision and a pending
+// question when one is known. They carry no secret, store path or backend text.
 export interface ApplyResultV2 {
   outcome: ApplyOutcome;
   revision: string;
@@ -117,11 +117,11 @@ export interface AuditPage {
 // AuditPage of manager@1, with AuditEntryV2 entries and not_permitted as
 // StoreResultV2 has it. availability_cause, unlock_prompt and retry_after_ms
 // are set only with unavailable (CRED-B4): availability_cause is locked when
-// the configured platform store is locked and other otherwise; unlock_prompt is
-// true while the OS unlock prompt shows, so the person can answer it;
-// retry_after_ms is the calling program's remaining unlock backoff. Refusal
-// carries the evaluated Rights decision and a pending question when one is
-// known. They carry no secret, store path or backend text.
+// the configured platform credential store is locked and other otherwise;
+// unlock_prompt is true while the OS unlock prompt shows, so the person can
+// answer it; retry_after_ms is the calling program's remaining unlock backoff.
+// Refusal carries the evaluated Rights decision and a pending question when one
+// is known. They carry no secret, store path or backend text.
 export interface AuditPageV2 {
   outcome: PageOutcomeV2;
   entries: AuditEntryV2[];
@@ -145,11 +145,11 @@ export interface CheckResult {
 
 // CheckResult of applier@3. availability_cause, unlock_prompt and
 // retry_after_ms are set only with unavailable (CRED-B4): availability_cause is
-// locked when the configured platform store is locked and other otherwise;
-// unlock_prompt is true while the OS unlock prompt shows, so the person can
-// answer it; retry_after_ms is the calling program's remaining unlock backoff.
-// Refusal carries the evaluated Rights decision and a pending question when one
-// is known. They carry no secret, store path or backend text.
+// locked when the configured platform credential store is locked and other
+// otherwise; unlock_prompt is true while the OS unlock prompt shows, so the
+// person can answer it; retry_after_ms is the calling program's remaining
+// unlock backoff. Refusal carries the evaluated Rights decision and a pending
+// question when one is known. They carry no secret, store path or backend text.
 export interface CheckResultV2 {
   outcome: ApplyOutcome;
   revision: string;
@@ -179,10 +179,10 @@ export declare class DispatchError extends Error {
   code: string;
 }
 
-/** Register, rotate, revoke and inspect credentials by name in the receiving account. Same-account identity alone grants nothing; each call is a rights decision on the bound receiving subject. No call returns secret bytes, and metadata derives nothing from them. An absent policy service reads unavailable. An unconfigured platform store or a machine-scope runtime reads no_secure_store; the provider substitutes no environment, file or configuration source. */
+/** Register, rotate, revoke and inspect credentials by name in the receiving account. Same-account identity alone grants nothing; each call is a rights decision on the bound receiving subject. No call returns secret bytes, and metadata derives nothing from them. An absent policy service reads unavailable. An unconfigured platform credential store or a machine-wide runtime reads no_secure_store; the provider substitutes no environment, file or configuration source. */
 export declare class HolderClient {
   constructor(transport: FrameTransport);
-  /** Conditionally register one secret for the receiving account. Gated by abstraction.credentials/holder.manage on resource account for the bound receiving subject; authorization precedes every store effect. The secret leaves the request only into the configured platform store. Returns stored, conflict, invalid, unsupported_kind, no_secure_store, exhausted, forbidden or unavailable. */
+  /** Conditionally register one secret for the receiving account. Gated by abstraction.credentials/holder.manage on resource account for the bound receiving subject; authorization precedes every store effect. The secret leaves the request only into the configured platform credential store. Returns stored, conflict, invalid, unsupported_kind, no_secure_store, exhausted, forbidden or unavailable. */
   store(expectedRevision: string, registration: Registration): Promise<StoreResult>;
   /** Conditionally replace the bytes of an existing record and its expiry; kind and scope are unchanged. Gated by holder.manage. */
   rotate(expectedRevision: string, rotation: Rotation): Promise<RotateResult>;
@@ -253,7 +253,7 @@ export interface Limits {
 /** The credential manager: the next version of holder@1 and holder@2. Each method admits exactly the callers one of its predecessors admits for that method; nothing else is admitted. No call returns secret bytes. */
 export declare class ManagerClient {
   constructor(transport: FrameTransport);
-  /** Conditionally register one secret, as holder@1 and holder@2 Store do. A caller holder@1 admits under holder.manage runs holder@1's Store; any other caller runs holder@2's under its secret.create grant. On a locked store the admitted call asks the OS to unlock and waits for the person's answer until wait_ms less one second; wait_ms is 0..120000, 0 keeps the call budget, and any other value reads invalid (CRED-B4). */
+  /** Conditionally register one secret, as holder@1 and holder@2 Store do. A caller holder@1 admits under holder.manage runs holder@1's Store; any other caller runs holder@2's under its secret.create grant. On a locked store the admitted call asks the OS to unlock and waits for the person's answer until wait_ms less one second; wait_ms is 0..120000, 0 keeps the call's deadline, and any other value reads invalid (CRED-B4). */
   store(expectedRevision: string, registration: Registration, waitMs: bigint): Promise<StoreResultV2>;
   /** Conditionally replace one record's bytes and expiry, admitted as Store is, under holder.manage or secret.rotate. wait_ms is Store's. */
   rotate(expectedRevision: string, rotation: Rotation, waitMs: bigint): Promise<RotateResultV2>;
@@ -302,11 +302,11 @@ export interface MetadataPage {
 // MetadataPage of manager@1, with MetadataV2 records and not_permitted as
 // StoreResultV2 has it. availability_cause, unlock_prompt and retry_after_ms
 // are set only with unavailable (CRED-B4): availability_cause is locked when
-// the configured platform store is locked and other otherwise; unlock_prompt is
-// true while the OS unlock prompt shows, so the person can answer it;
-// retry_after_ms is the calling program's remaining unlock backoff. Refusal
-// carries the evaluated Rights decision and a pending question when one is
-// known. They carry no secret, store path or backend text.
+// the configured platform credential store is locked and other otherwise;
+// unlock_prompt is true while the OS unlock prompt shows, so the person can
+// answer it; retry_after_ms is the calling program's remaining unlock backoff.
+// Refusal carries the evaluated Rights decision and a pending question when one
+// is known. They carry no secret, store path or backend text.
 export interface MetadataPageV2 {
   outcome: PageOutcomeV2;
   limits: Limits;
@@ -338,11 +338,11 @@ export interface MetadataReadResult {
 // MetadataReadResult of manager@1, with not_permitted as StoreResultV2 has it.
 // availability_cause, unlock_prompt and retry_after_ms are set only with
 // unavailable (CRED-B4): availability_cause is locked when the configured
-// platform store is locked and other otherwise; unlock_prompt is true while the
-// OS unlock prompt shows, so the person can answer it; retry_after_ms is the
-// calling program's remaining unlock backoff. Refusal carries the evaluated
-// Rights decision and a pending question when one is known. They carry no
-// secret, store path or backend text.
+// platform credential store is locked and other otherwise; unlock_prompt is
+// true while the OS unlock prompt shows, so the person can answer it;
+// retry_after_ms is the calling program's remaining unlock backoff. Refusal
+// carries the evaluated Rights decision and a pending question when one is
+// known. They carry no secret, store path or backend text.
 export interface MetadataReadResultV2 {
   outcome: MetadataReadOutcomeV2;
   current: MetadataV2 | null;
@@ -383,10 +383,10 @@ export declare class Refusal extends Error {
 // name is 1..64 bytes of A-Z a-z 0-9 _ - . and unique within the receiving
 // account. kind is a seed or <owner>/<name>@<n>. secret is
 // 1..Limits.max_secret_bytes bytes with no control character other than tab,
-// and is written only to the configured platform store; this document is never
-// retained, logged or echoed. header is an HTTP field name, required for kind
-// header and refused otherwise. expires, when present, is after the receiving
-// clock.
+// and is written only to the configured platform credential store; this
+// document is never retained, logged or echoed. header is an HTTP field name,
+// required for kind header and refused otherwise. expires, when present, is
+// after the receiving clock.
 export interface Registration {
   name: string;
   kind: string;
@@ -405,8 +405,9 @@ export declare const RevokeOutcomeV2: Readonly<{ Revoked: "revoked"; Unknown: "u
 // revoked destroys the bytes at once and keeps a tombstone for
 // Limits.tombstone_retention_ms, during which Apply reads revoked; afterwards
 // the name reads unknown and may be registered again. conflict carries the
-// current revision. invalid is a malformed name or revision. A platform store
-// that cannot destroy the bytes reads unavailable and the record is unchanged.
+// current revision. invalid is a malformed name or revision. A platform
+// credential store that cannot destroy the bytes reads unavailable and the
+// record is unchanged.
 export interface RevokeResult {
   outcome: RevokeOutcome;
   revision: string;
@@ -415,11 +416,11 @@ export interface RevokeResult {
 // RevokeResult of manager@1, with not_permitted as StoreResultV2 has it.
 // availability_cause, unlock_prompt and retry_after_ms are set only with
 // unavailable (CRED-B4): availability_cause is locked when the configured
-// platform store is locked and other otherwise; unlock_prompt is true while the
-// OS unlock prompt shows, so the person can answer it; retry_after_ms is the
-// calling program's remaining unlock backoff. Refusal carries the evaluated
-// Rights decision and a pending question when one is known. They carry no
-// secret, store path or backend text.
+// platform credential store is locked and other otherwise; unlock_prompt is
+// true while the OS unlock prompt shows, so the person can answer it;
+// retry_after_ms is the calling program's remaining unlock backoff. Refusal
+// carries the evaluated Rights decision and a pending question when one is
+// known. They carry no secret, store path or backend text.
 export interface RevokeResultV2 {
   outcome: RevokeOutcomeV2;
   revision: string;
@@ -448,11 +449,11 @@ export interface RotateResult {
 // RotateResult of manager@1, with not_permitted as StoreResultV2 has it.
 // availability_cause, unlock_prompt and retry_after_ms are set only with
 // unavailable (CRED-B4): availability_cause is locked when the configured
-// platform store is locked and other otherwise; unlock_prompt is true while the
-// OS unlock prompt shows, so the person can answer it; retry_after_ms is the
-// calling program's remaining unlock backoff. Refusal carries the evaluated
-// Rights decision and a pending question when one is known. They carry no
-// secret, store path or backend text.
+// platform credential store is locked and other otherwise; unlock_prompt is
+// true while the OS unlock prompt shows, so the person can answer it;
+// retry_after_ms is the calling program's remaining unlock backoff. Refusal
+// carries the evaluated Rights decision and a pending question when one is
+// known. They carry no secret, store path or backend text.
 export interface RotateResultV2 {
   outcome: RotateOutcomeV2;
   revision: string;
@@ -474,9 +475,9 @@ export interface Rotation {
 
 // [Scope](https://openabstractions.github.io/reference.html#concept-credentials.credential-scope)
 // constrains credential use. targets: 1..16 exact lowercase host names; no
-// scheme, port, path or wildcard characters. consumers: 1..8 exact wire
-// contract names of services that may apply the credential. Apply refuses a
-// host or contract outside those lists.
+// scheme, port, path or wildcard characters. consumers: 1..8 exact names of
+// services that may apply the credential. Apply refuses a host or contract
+// outside those lists.
 export interface Scope {
   targets: string[];
   consumers: string[];
@@ -532,11 +533,11 @@ export interface SecretReadResult {
 // bound requester's Read authority; forbidden is a requester the receiving
 // boundary could not bind. availability_cause, unlock_prompt and retry_after_ms
 // are set only with unavailable (CRED-B4): availability_cause is locked when
-// the configured platform store is locked and other otherwise; unlock_prompt is
-// true while the OS unlock prompt shows, so the person can answer it;
-// retry_after_ms is the calling program's remaining unlock backoff. Refusal
-// carries the evaluated Rights decision and a pending question when one is
-// known. They carry no secret, store path or backend text.
+// the configured platform credential store is locked and other otherwise;
+// unlock_prompt is true while the OS unlock prompt shows, so the person can
+// answer it; retry_after_ms is the calling program's remaining unlock backoff.
+// Refusal carries the evaluated Rights decision and a pending question when one
+// is known. They carry no secret, store path or backend text.
 export interface SecretReadResultV2 {
   outcome: SecretReadOutcomeV2;
   value: SecretValue | null;
@@ -603,8 +604,8 @@ export declare const StoreOutcomeV2: Readonly<{ Stored: "stored"; Conflict: "con
 // elapses. A stale expected revision conflicts even when the desired state
 // already holds. A lost reply is uncertain: reconcile from current or List
 // before another edit. no_secure_store means this runtime has no configured
-// platform store, or is a machine-scope runtime; nothing was retained anywhere.
-// exhausted means the account holds its maximum number of records.
+// platform credential store, or is a machine-wide runtime; nothing was retained
+// anywhere. exhausted means the account holds its maximum number of records.
 export interface StoreResult {
   outcome: StoreOutcome;
   revision: string;
@@ -615,11 +616,11 @@ export interface StoreResult {
 // bound caller; forbidden is a caller the receiving boundary could not bind.
 // availability_cause, unlock_prompt and retry_after_ms are set only with
 // unavailable (CRED-B4): availability_cause is locked when the configured
-// platform store is locked and other otherwise; unlock_prompt is true while the
-// OS unlock prompt shows, so the person can answer it; retry_after_ms is the
-// calling program's remaining unlock backoff. Refusal carries the evaluated
-// Rights decision and a pending question when one is known. They carry no
-// secret, store path or backend text.
+// platform credential store is locked and other otherwise; unlock_prompt is
+// true while the OS unlock prompt shows, so the person can answer it;
+// retry_after_ms is the calling program's remaining unlock backoff. Refusal
+// carries the evaluated Rights decision and a pending question when one is
+// known. They carry no secret, store path or backend text.
 export interface StoreResultV2 {
   outcome: StoreOutcomeV2;
   revision: string;
@@ -656,8 +657,8 @@ export interface UnwrapKeyResult {
 
 // subject is the submitting caller as bound at the consuming service's own
 // boundary and asserted by that authorized enforcer; serialization conveys no
-// proof. consumer is the calling service's wire contract name: a consumers seed
-// or <owner>/<name>@<n>. target is the lowercase host the request will open.
+// proof. consumer is the calling service's name: a consumers seed or
+// <owner>/<name>@<n>. target is the lowercase host the request will open.
 // challenge carries kind-specific input, for example a registry authenticate
 // challenge, and is refused as invalid for the seed kinds.
 export interface Use {

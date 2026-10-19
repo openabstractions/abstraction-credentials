@@ -186,10 +186,10 @@ registers them in process, `Store` refuses the kind as `unsupported_kind`,
 beside `Store`, `Rotate` and `Revoke`: `StoreLocalKey`, `VerifyLocalKey` and
 `OnLocalKeyChange(changed func() error) (remove func())`, which follows
 rights `OnChangeChecked`. The holder calls each added function after every
-committed revoke or rotation of a local key, before that method returns,
-and after a read that finds a recorded local key gone from its store. An
+committed revoke or rotation of a gateway key, before that method returns,
+and after a read that finds a recorded gateway key gone from its store. An
 error makes the revoke or rotation read `unavailable`, and the change stays
-committed. The inference gateway window checks its realtime sessions again
+committed. The inference gateway checks its realtime sessions again
 there (inference INF-W8). `SecureStore` names the standard backends this
 version defines; provider extension names are retained, and a refusal
 page's zero limits carry an empty store word. `consumers` is a seed, not a
@@ -650,7 +650,7 @@ describes creator identity tracking.
 `invalid`. The call waits for the person's answer until `wait_ms` less one
 second; a zero `wait_ms` keeps the call budget of five seconds. The receiving
 host reads every request within that budget and lets a Store or Rotate run for
-its caller's wait. Every `manager@1`, `applier@3` and `reader@2` result that
+its caller's wait. Every `manager@1`, `applier@3` and `reader@2` outcome that
 reads `unavailable` carries the store's availability, computed from the
 store's lock state and the unlock gate and never from error text:
 `availability_cause` is `locked` while the OS holds the store locked and

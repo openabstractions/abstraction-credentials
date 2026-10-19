@@ -3054,9 +3054,9 @@ export function newSubject() {
 
 // [Scope](https://openabstractions.github.io/reference.html#concept-credentials.credential-scope)
 // constrains credential use. targets: 1..16 exact lowercase host names; no
-// scheme, port, path or wildcard characters. consumers: 1..8 exact wire
-// contract names of services that may apply the credential. Apply refuses a
-// host or contract outside those lists.
+// scheme, port, path or wildcard characters. consumers: 1..8 exact names of
+// services that may apply the credential. Apply refuses a host or contract
+// outside those lists.
 export function newScope() {
   return { targets: [], consumers: [] };
 }
@@ -3072,10 +3072,10 @@ export function newMetadata() {
 // name is 1..64 bytes of A-Z a-z 0-9 _ - . and unique within the receiving
 // account. kind is a seed or <owner>/<name>@<n>. secret is
 // 1..Limits.max_secret_bytes bytes with no control character other than tab,
-// and is written only to the configured platform store; this document is never
-// retained, logged or echoed. header is an HTTP field name, required for kind
-// header and refused otherwise. expires, when present, is after the receiving
-// clock.
+// and is written only to the configured platform credential store; this
+// document is never retained, logged or echoed. header is an HTTP field name,
+// required for kind header and refused otherwise. expires, when present, is
+// after the receiving clock.
 export function newRegistration() {
   return { name: "", kind: "", scope: newScope(), expires: "", header: "", secret: new Uint8Array(0) };
 }
@@ -3094,8 +3094,8 @@ export function newRotation() {
 // elapses. A stale expected revision conflicts even when the desired state
 // already holds. A lost reply is uncertain: reconcile from current or List
 // before another edit. no_secure_store means this runtime has no configured
-// platform store, or is a machine-scope runtime; nothing was retained anywhere.
-// exhausted means the account holds its maximum number of records.
+// platform credential store, or is a machine-wide runtime; nothing was retained
+// anywhere. exhausted means the account holds its maximum number of records.
 export function newStoreResult() {
   return { outcome: "", revision: "", current: null };
 }
@@ -3111,8 +3111,9 @@ export function newRotateResult() {
 // revoked destroys the bytes at once and keeps a tombstone for
 // Limits.tombstone_retention_ms, during which Apply reads revoked; afterwards
 // the name reads unknown and may be registered again. conflict carries the
-// current revision. invalid is a malformed name or revision. A platform store
-// that cannot destroy the bytes reads unavailable and the record is unchanged.
+// current revision. invalid is a malformed name or revision. A platform
+// credential store that cannot destroy the bytes reads unavailable and the
+// record is unchanged.
 export function newRevokeResult() {
   return { outcome: "", revision: "" };
 }
@@ -3157,8 +3158,8 @@ export function newAuditPage() {
 
 // subject is the submitting caller as bound at the consuming service's own
 // boundary and asserted by that authorized enforcer; serialization conveys no
-// proof. consumer is the calling service's wire contract name: a consumers seed
-// or <owner>/<name>@<n>. target is the lowercase host the request will open.
+// proof. consumer is the calling service's name: a consumers seed or
+// <owner>/<name>@<n>. target is the lowercase host the request will open.
 // challenge carries kind-specific input, for example a registry authenticate
 // challenge, and is refused as invalid for the seed kinds.
 export function newUse() {
@@ -3196,8 +3197,8 @@ export function newCheckResult() {
 // permitted; the exact word is in the audit trail. target_refused and
 // consumer_refused name Scope mismatches. forbidden means the calling peer is
 // not a designated enforcer, or the subject could not be bound on this
-// platform. unavailable means the rights service or the platform store could
-// not be reached; nothing was applied.
+// platform. unavailable means the rights service or the platform credential
+// store could not be reached; nothing was applied.
 export function newApplyResult() {
   return { outcome: "", revision: "", headers: {} };
 }
@@ -3245,11 +3246,11 @@ export function newMetadataV2() {
 // bound caller; forbidden is a caller the receiving boundary could not bind.
 // availability_cause, unlock_prompt and retry_after_ms are set only with
 // unavailable (CRED-B4): availability_cause is locked when the configured
-// platform store is locked and other otherwise; unlock_prompt is true while the
-// OS unlock prompt shows, so the person can answer it; retry_after_ms is the
-// calling program's remaining unlock backoff. Refusal carries the evaluated
-// Rights decision and a pending question when one is known. They carry no
-// secret, store path or backend text.
+// platform credential store is locked and other otherwise; unlock_prompt is
+// true while the OS unlock prompt shows, so the person can answer it;
+// retry_after_ms is the calling program's remaining unlock backoff. Refusal
+// carries the evaluated Rights decision and a pending question when one is
+// known. They carry no secret, store path or backend text.
 export function newStoreResultV2() {
   return { outcome: "", revision: "", current: null, availabilityCause: null, unlockPrompt: false, retryAfterMs: undefined, refusal: null };
 }
@@ -3257,11 +3258,11 @@ export function newStoreResultV2() {
 // RotateResult of manager@1, with not_permitted as StoreResultV2 has it.
 // availability_cause, unlock_prompt and retry_after_ms are set only with
 // unavailable (CRED-B4): availability_cause is locked when the configured
-// platform store is locked and other otherwise; unlock_prompt is true while the
-// OS unlock prompt shows, so the person can answer it; retry_after_ms is the
-// calling program's remaining unlock backoff. Refusal carries the evaluated
-// Rights decision and a pending question when one is known. They carry no
-// secret, store path or backend text.
+// platform credential store is locked and other otherwise; unlock_prompt is
+// true while the OS unlock prompt shows, so the person can answer it;
+// retry_after_ms is the calling program's remaining unlock backoff. Refusal
+// carries the evaluated Rights decision and a pending question when one is
+// known. They carry no secret, store path or backend text.
 export function newRotateResultV2() {
   return { outcome: "", revision: "", current: null, availabilityCause: null, unlockPrompt: false, retryAfterMs: undefined, refusal: null };
 }
@@ -3269,11 +3270,11 @@ export function newRotateResultV2() {
 // RevokeResult of manager@1, with not_permitted as StoreResultV2 has it.
 // availability_cause, unlock_prompt and retry_after_ms are set only with
 // unavailable (CRED-B4): availability_cause is locked when the configured
-// platform store is locked and other otherwise; unlock_prompt is true while the
-// OS unlock prompt shows, so the person can answer it; retry_after_ms is the
-// calling program's remaining unlock backoff. Refusal carries the evaluated
-// Rights decision and a pending question when one is known. They carry no
-// secret, store path or backend text.
+// platform credential store is locked and other otherwise; unlock_prompt is
+// true while the OS unlock prompt shows, so the person can answer it;
+// retry_after_ms is the calling program's remaining unlock backoff. Refusal
+// carries the evaluated Rights decision and a pending question when one is
+// known. They carry no secret, store path or backend text.
 export function newRevokeResultV2() {
   return { outcome: "", revision: "", availabilityCause: null, unlockPrompt: false, retryAfterMs: undefined, refusal: null };
 }
@@ -3281,11 +3282,11 @@ export function newRevokeResultV2() {
 // MetadataPage of manager@1, with MetadataV2 records and not_permitted as
 // StoreResultV2 has it. availability_cause, unlock_prompt and retry_after_ms
 // are set only with unavailable (CRED-B4): availability_cause is locked when
-// the configured platform store is locked and other otherwise; unlock_prompt is
-// true while the OS unlock prompt shows, so the person can answer it;
-// retry_after_ms is the calling program's remaining unlock backoff. Refusal
-// carries the evaluated Rights decision and a pending question when one is
-// known. They carry no secret, store path or backend text.
+// the configured platform credential store is locked and other otherwise;
+// unlock_prompt is true while the OS unlock prompt shows, so the person can
+// answer it; retry_after_ms is the calling program's remaining unlock backoff.
+// Refusal carries the evaluated Rights decision and a pending question when one
+// is known. They carry no secret, store path or backend text.
 export function newMetadataPageV2() {
   return { outcome: "", limits: newLimits(), records: [], next: "", complete: false, availabilityCause: null, unlockPrompt: false, retryAfterMs: undefined, refusal: null };
 }
@@ -3299,11 +3300,11 @@ export function newAuditEntryV2() {
 // AuditPage of manager@1, with AuditEntryV2 entries and not_permitted as
 // StoreResultV2 has it. availability_cause, unlock_prompt and retry_after_ms
 // are set only with unavailable (CRED-B4): availability_cause is locked when
-// the configured platform store is locked and other otherwise; unlock_prompt is
-// true while the OS unlock prompt shows, so the person can answer it;
-// retry_after_ms is the calling program's remaining unlock backoff. Refusal
-// carries the evaluated Rights decision and a pending question when one is
-// known. They carry no secret, store path or backend text.
+// the configured platform credential store is locked and other otherwise;
+// unlock_prompt is true while the OS unlock prompt shows, so the person can
+// answer it; retry_after_ms is the calling program's remaining unlock backoff.
+// Refusal carries the evaluated Rights decision and a pending question when one
+// is known. They carry no secret, store path or backend text.
 export function newAuditPageV2() {
   return { outcome: "", entries: [], next: "", atEnd: false, availabilityCause: null, unlockPrompt: false, retryAfterMs: undefined, refusal: null };
 }
@@ -3311,11 +3312,11 @@ export function newAuditPageV2() {
 // MetadataReadResult of manager@1, with not_permitted as StoreResultV2 has it.
 // availability_cause, unlock_prompt and retry_after_ms are set only with
 // unavailable (CRED-B4): availability_cause is locked when the configured
-// platform store is locked and other otherwise; unlock_prompt is true while the
-// OS unlock prompt shows, so the person can answer it; retry_after_ms is the
-// calling program's remaining unlock backoff. Refusal carries the evaluated
-// Rights decision and a pending question when one is known. They carry no
-// secret, store path or backend text.
+// platform credential store is locked and other otherwise; unlock_prompt is
+// true while the OS unlock prompt shows, so the person can answer it;
+// retry_after_ms is the calling program's remaining unlock backoff. Refusal
+// carries the evaluated Rights decision and a pending question when one is
+// known. They carry no secret, store path or backend text.
 export function newMetadataReadResultV2() {
   return { outcome: "", current: null, availabilityCause: null, unlockPrompt: false, retryAfterMs: undefined, refusal: null };
 }
@@ -3330,11 +3331,11 @@ export function newUseV2() {
 
 // CheckResult of applier@3. availability_cause, unlock_prompt and
 // retry_after_ms are set only with unavailable (CRED-B4): availability_cause is
-// locked when the configured platform store is locked and other otherwise;
-// unlock_prompt is true while the OS unlock prompt shows, so the person can
-// answer it; retry_after_ms is the calling program's remaining unlock backoff.
-// Refusal carries the evaluated Rights decision and a pending question when one
-// is known. They carry no secret, store path or backend text.
+// locked when the configured platform credential store is locked and other
+// otherwise; unlock_prompt is true while the OS unlock prompt shows, so the
+// person can answer it; retry_after_ms is the calling program's remaining
+// unlock backoff. Refusal carries the evaluated Rights decision and a pending
+// question when one is known. They carry no secret, store path or backend text.
 export function newCheckResultV2() {
   return { outcome: "", revision: "", availabilityCause: null, unlockPrompt: false, retryAfterMs: undefined, refusal: null };
 }
@@ -3342,11 +3343,11 @@ export function newCheckResultV2() {
 // ApplyResult of applier@3. headers is present exactly for applied and is sent
 // once by the designated service. availability_cause, unlock_prompt and
 // retry_after_ms are set only with unavailable (CRED-B4): availability_cause is
-// locked when the configured platform store is locked and other otherwise;
-// unlock_prompt is true while the OS unlock prompt shows, so the person can
-// answer it; retry_after_ms is the calling program's remaining unlock backoff.
-// Refusal carries the evaluated Rights decision and a pending question when one
-// is known. They carry no secret, store path or backend text.
+// locked when the configured platform credential store is locked and other
+// otherwise; unlock_prompt is true while the OS unlock prompt shows, so the
+// person can answer it; retry_after_ms is the calling program's remaining
+// unlock backoff. Refusal carries the evaluated Rights decision and a pending
+// question when one is known. They carry no secret, store path or backend text.
 export function newApplyResultV2() {
   return { outcome: "", revision: "", headers: {}, availabilityCause: null, unlockPrompt: false, retryAfterMs: undefined, refusal: null };
 }
@@ -3355,11 +3356,11 @@ export function newApplyResultV2() {
 // bound requester's Read authority; forbidden is a requester the receiving
 // boundary could not bind. availability_cause, unlock_prompt and retry_after_ms
 // are set only with unavailable (CRED-B4): availability_cause is locked when
-// the configured platform store is locked and other otherwise; unlock_prompt is
-// true while the OS unlock prompt shows, so the person can answer it;
-// retry_after_ms is the calling program's remaining unlock backoff. Refusal
-// carries the evaluated Rights decision and a pending question when one is
-// known. They carry no secret, store path or backend text.
+// the configured platform credential store is locked and other otherwise;
+// unlock_prompt is true while the OS unlock prompt shows, so the person can
+// answer it; retry_after_ms is the calling program's remaining unlock backoff.
+// Refusal carries the evaluated Rights decision and a pending question when one
+// is known. They carry no secret, store path or backend text.
 export function newSecretReadResultV2() {
   return { outcome: "", value: null, availabilityCause: null, unlockPrompt: false, retryAfterMs: undefined, refusal: null };
 }
